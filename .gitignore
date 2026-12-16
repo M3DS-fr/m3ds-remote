@@ -1,0 +1,12 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+# Clé de signature : ne jamais publier
+keystore.properties
+*.jks
+*.keystore
+# APK générés
+*.apk
+*.aab
