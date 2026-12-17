@@ -1,6 +1,6 @@
 # M3DS Remote
 
-Télécommande gratuite et **sans publicité** pour TV Android et Google TV (Player Freebox Pop, box et TV sous Android TV…), en design Néon.
+Télécommande gratuite et **sans publicité** pour TV Android et Google TV (Player Freebox Pop, box et TV sous Android TV…).
 
 Une appli **M3DS**, gratuite et open source (licence MIT).
 
@@ -14,6 +14,7 @@ Une appli **M3DS**, gratuite et open source (licence MIT).
 - Clavier : le texte s'écrit en direct dans le champ sélectionné sur la TV
 - Tuiles de raccourcis personnalisables (Netflix, YouTube, myCANAL, Prime Video, Disney+ ou n'importe quelle appli)
 - Détection automatique des TV du réseau
+- Thème clair, sombre (automatique selon le téléphone) ou Néon, avec 3 couleurs d'accent
 - Aucune pub, aucun compte, aucune donnée envoyée sur Internet : l'appli parle seulement à ta TV, sur ton réseau local
 
 ## Compatibilité
