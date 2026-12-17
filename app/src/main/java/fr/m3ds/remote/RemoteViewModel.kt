@@ -47,6 +47,26 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app), RemoteClient.Li
     )
         private set
 
+    /** Apparence choisie dans les Réglages (v0.1.5). Par défaut : Auto, accent bleu. */
+    var themeMode by mutableStateOf(
+        runCatching { ThemeMode.valueOf(prefs.getString(KEY_THEME, null) ?: ThemeMode.AUTO.name) }.getOrDefault(ThemeMode.AUTO)
+    )
+        private set
+    var accent by mutableStateOf(
+        runCatching { Accent.valueOf(prefs.getString(KEY_ACCENT, null) ?: Accent.BLEU.name) }.getOrDefault(Accent.BLEU)
+    )
+        private set
+
+    fun chooseTheme(mode: ThemeMode) {
+        themeMode = mode
+        prefs.edit().putString(KEY_THEME, mode.name).apply()
+    }
+
+    fun chooseAccent(value: Accent) {
+        accent = value
+        prefs.edit().putString(KEY_ACCENT, value.name).apply()
+    }
+
     /** TV Android trouvées sur le réseau (détection automatique). */
     val foundTvs = mutableStateListOf<TvDiscovery.FoundTv>()
     var scanning by mutableStateOf(false)
@@ -367,6 +387,8 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app), RemoteClient.Li
         const val KEY_NAME = "name"
         const val KEY_PAIRED = "paired_host"
         const val KEY_TILES = "tiles"
+        const val KEY_THEME = "theme"
+        const val KEY_ACCENT = "accent"
         const val DEFAULT_NAME = "Ma TV"
         const val LEGACY_NAME = "pop"
         const val CLIENT_NAME = "M3DS Remote"

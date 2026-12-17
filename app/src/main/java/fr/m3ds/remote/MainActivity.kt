@@ -21,7 +21,7 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         setContent {
-            M3DSTheme { RemoteApp(vm) }
+            M3DSTheme(vm.themeMode, vm.accent) { RemoteApp(vm) }
         }
     }
 

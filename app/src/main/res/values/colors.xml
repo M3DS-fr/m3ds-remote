@@ -1,3 +1,6 @@
 <resources>
-    <color name="m3ds_bg">#FF07070B</color>
+    <!-- Fond de l'écran système au démarrage : suit le mode clair/sombre du téléphone -->
+    <color name="m3ds_bg">#FFF4F5F7</color>
+    <!-- Fond de l'icône de l'appli (toujours sombre) -->
+    <color name="m3ds_icon_bg">#FF07070B</color>
 </resources>
