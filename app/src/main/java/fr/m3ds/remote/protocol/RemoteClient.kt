@@ -48,8 +48,19 @@ class RemoteClient(
         }
     }
 
-    fun sendKey(keyCode: Int, direction: Int = DIRECTION_SHORT) =
-        send(ProtoWriter().message(10, ProtoWriter().varint(1, keyCode).varint(2, direction)))
+    /** Touche maintenue en cours (START_LONG envoyé, END_LONG pas encore), pour la relâcher à la fermeture. */
+    @Volatile private var heldKey: Int? = null
+
+    fun sendKey(keyCode: Int, direction: Int = DIRECTION_SHORT) {
+        when (direction) {
+            DIRECTION_START_LONG -> heldKey = keyCode
+            DIRECTION_END_LONG -> if (heldKey == keyCode) heldKey = null
+        }
+        send(keyMessage(keyCode, direction))
+    }
+
+    private fun keyMessage(keyCode: Int, direction: Int) =
+        ProtoWriter().message(10, ProtoWriter().varint(1, keyCode).varint(2, direction))
 
     fun launchApp(link: String) =
         send(ProtoWriter().message(90, ProtoWriter().string(1, link)))
@@ -65,6 +76,21 @@ class RemoteClient(
 
     fun close() {
         closed.set(true)
+        // Une flèche encore maintenue est relâchée avant de couper, pour ne pas laisser la télé défiler seule.
+        val held = heldKey
+        heldKey = null
+        if (held != null) {
+            val bytes = keyMessage(held, DIRECTION_END_LONG).toByteArray()
+            try {
+                writer.execute {
+                    runCatching { socket?.let { Frame.write(it.outputStream, bytes) } }
+                    shutdown()
+                }
+                return
+            } catch (_: RejectedExecutionException) {
+                // file d'envoi déjà fermée : on coupe directement
+            }
+        }
         shutdown()
     }
 
@@ -144,6 +170,8 @@ class RemoteClient(
 
     companion object {
         const val PORT = 6466
+        const val DIRECTION_START_LONG = 1
+        const val DIRECTION_END_LONG = 2
         const val DIRECTION_SHORT = 3
         private const val TAG = "M3DSRemote"
         // PING + KEY + IME + POWER + VOLUME + APP_LINK

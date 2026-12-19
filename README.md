@@ -9,12 +9,20 @@ Une appli **M3DS**, gratuite et open source (licence MIT).
 ## Fonctions
 
 - Marche/veille, pavé directionnel + OK, Retour, Accueil
+- Flèches maintenues : un appui long garde la touche enfoncée sur la TV, comme la vraie télécommande (le curseur des navigateurs accélère)
+- Pavé tactile par balayage, au choix à la place de la croix : glisse pour te déplacer, touche pour OK (aucune appli à installer sur la TV)
+- Accès rapide au choix au-dessus de la navigation : tuiles, boutons multimédias (précédent, retour rapide, lecture/pause, avance rapide, suivant) ou rien
 - Volume +/− (appui long = répétition), sourdine, chaînes +/−
 - Pavé numérique, touches TV et Menu, lecture/pause
 - Clavier : le texte s'écrit en direct dans le champ sélectionné sur la TV
 - Tuiles de raccourcis personnalisables (Netflix, YouTube, myCANAL, Prime Video, Disney+ ou n'importe quelle appli)
+- Boutons TV et Menu configurables : une touche, une appli (par exemple OQEE) ou un lien
+- Bouton marche : si le Player est en veille, l'appui est gardé et envoyé dès qu'il répond
+- Option « Ouvrir les applis avec M3DS Launcher » : pour les Player (comme le Freebox Pop) qui n'ouvrent pas les applis par le lien `market://launch`
+- Si le Player refuse un lien, un message clair s'affiche au lieu de déconnexions à répétition
 - Détection automatique des TV du réseau
 - Thème clair, sombre (automatique selon le téléphone) ou Néon, avec 3 couleurs d'accent
+- Réglages rangés par rubriques : Disposition, Comportement (flèches maintenues, vibration, écran allumé), Boutons TV et Menu, Applis et tuiles, Télévision, Apparence, À propos
 - Aucune pub, aucun compte, aucune donnée envoyée sur Internet : l'appli parle seulement à ta TV, sur ton réseau local
 
 ## Compatibilité
@@ -32,7 +40,7 @@ Une appli **M3DS**, gratuite et open source (licence MIT).
 ## Premier lancement
 
 1. Le téléphone et la TV doivent être sur le **même réseau Wi-Fi**.
-2. Les Réglages s'ouvrent : touche ta TV dans la liste, puis **Enregistrer**. Si elle n'apparaît pas, saisis son adresse IP (sur la TV : Paramètres › Réseau).
+2. Les Réglages s'ouvrent sur la rubrique Télévision : touche ta TV dans la liste, puis **Enregistrer**. Si elle n'apparaît pas, saisis son adresse IP (sur la TV : Paramètres › Réseau).
 3. Touche **Appairer** : un code à 6 caractères s'affiche sur la TV. Saisis-le et valide.
 
 L'appairage ne se fait qu'une fois.
@@ -43,10 +51,12 @@ Ouvre le dossier avec Android Studio, puis **Run ▶** ou **Build › Build APK(
 
 ## Soutenir M3DS
 
-M3DS Remote est gratuite et le restera. Si elle te rend service, tu peux **[offrir un café à M3DS sur Ko-fi](https://ko-fi.com/m3dslab)** : le bouton est aussi dans l'appli (tasse en haut de l'écran, et Réglages › À propos).
+M3DS Remote est gratuite et le restera. Si elle te rend service, tu peux **[offrir un café à M3DS sur Ko-fi](https://ko-fi.com/m3dslab)** : le bouton est aussi dans l'appli (tasse en haut de l'écran, et dans les Réglages).
 
 Retrouve M3DS sur [linktr.ee/maker3dservices](https://linktr.ee/maker3dservices).
 
 ## Bon à savoir
+
+Freebox Player Pop : en veille profonde, le Player coupe son réseau et ne peut pas être rallumé depuis le téléphone. Pour qu'il reste joignable, désactive-la dans Paramètres › Préférences relatives à l'appareil › Paramètres avancés › Économie d'énergie › Veille profonde.
 
 L'appli utilise le protocole de télécommande d'Android TV (ports 6466 et 6467), le même que la télécommande officielle de Google. M3DS Remote n'est affiliée ni à Google, ni à Free, ni aux services cités. Les noms des applis sont ceux de leurs propriétaires respectifs.

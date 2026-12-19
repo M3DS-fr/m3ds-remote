@@ -5,6 +5,7 @@ import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -36,6 +37,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Undo
@@ -66,10 +68,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -171,6 +175,19 @@ fun RemoteApp(vm: RemoteViewModel) {
             isAppearanceLightNavigationBars = !p.dark
         }
     }
+    // v0.1.9 : écran du téléphone toujours allumé si l'option est activée.
+    DisposableEffect(view, vm.keepScreenOn) {
+        view.keepScreenOn = vm.keepScreenOn
+        onDispose { view.keepScreenOn = false }
+    }
+    CompositionLocalProvider(LocalHapticsOn provides vm.hapticOn) {
+        RemoteAppContent(vm)
+    }
+}
+
+@Composable
+private fun RemoteAppContent(vm: RemoteViewModel) {
+    val p = LocalPalette.current
     var showIntro by rememberSaveable { mutableStateOf(true) }
     if (showIntro) {
         if (p.neon) IntroScreen(onDone = { showIntro = false }) else SobreIntro(onDone = { showIntro = false })
@@ -206,14 +223,22 @@ private fun RemoteScreen(vm: RemoteViewModel, onSettings: () -> Unit, onKeyboard
             .padding(horizontal = 18.dp, vertical = 10.dp)
     ) {
         TopBar(vm, onSettings)
-        if (vm.state != ConnState.CONNECTED) {
+        if (vm.state != ConnState.CONNECTED || vm.notice != null) {
             Spacer(Modifier.height(8.dp))
             StatusBanner(vm)
         }
         Spacer(Modifier.height(10.dp))
-        TileRow(vm)
+        when (vm.quickBar) {
+            QuickBar.TUILES -> TileRow(vm)
+            QuickBar.MULTIMEDIA -> MediaRow(vm)
+            QuickBar.AUCUN -> Unit
+        }
         HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth()) { page ->
-            if (page == 0) DPad(vm) else NumPad(vm)
+            if (page == 0) {
+                if (vm.navStyle == NavStyle.PAVE) TouchPad(vm) else DPad(vm)
+            } else {
+                NumPad(vm)
+            }
         }
         Dots(current = pager.currentPage, count = 2)
         Spacer(Modifier.height(8.dp))
@@ -266,7 +291,7 @@ private fun TopBar(vm: RemoteViewModel, onSettings: () -> Unit) {
 
 @Composable
 private fun StatusBanner(vm: RemoteViewModel) {
-    val text = vm.message ?: when (vm.state) {
+    val text = vm.notice ?: vm.message ?: when (vm.state) {
         ConnState.CONNECTING -> "Connexion au Player…"
         ConnState.NEED_PAIRING -> "Appairage nécessaire avec le Player"
         else -> "Déconnecté"
@@ -279,7 +304,9 @@ private fun StatusBanner(vm: RemoteViewModel) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(text, color = Txt, fontSize = 14.sp, modifier = Modifier.weight(1f))
-        if (vm.state != ConnState.CONNECTING) {
+        if (vm.notice != null) {
+            TextButton(onClick = { vm.dismissNotice() }) { Text("OK") }
+        } else if (vm.state != ConnState.CONNECTING) {
             if (vm.isPaired) TextButton(onClick = { vm.connect() }) { Text("Réessayer") }
             if (vm.state == ConnState.NEED_PAIRING || vm.state == ConnState.ERROR) {
                 TextButton(onClick = { vm.startPairing() }) { Text("Appairer", color = Pink) }
@@ -310,7 +337,7 @@ private fun TileRow(vm: RemoteViewModel) {
                     .height(42.dp)
                     .widthIn(min = 78.dp)
                     .neonBorder(if (active) Cyan else Line, radius = 8.dp, stroke = 1.dp, glow = if (active) 8.dp else 0.dp)
-                    .pressable(repeat = false, shape = RoundedCornerShape(8.dp)) { vm.launchApp(t.link) }
+                    .pressable(repeat = false, shape = RoundedCornerShape(8.dp)) { vm.openTile(t) }
                     .padding(horizontal = 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -353,18 +380,10 @@ private fun DPad(vm: RemoteViewModel) {
             }
             val zone = d * 0.26f
             val edge = d * 0.04f
-            ArrowZone(Icons.Filled.KeyboardArrowUp, "Haut", Modifier.align(Alignment.TopCenter).padding(top = edge).size(zone)) {
-                vm.key(KeyEvent.KEYCODE_DPAD_UP)
-            }
-            ArrowZone(Icons.Filled.KeyboardArrowDown, "Bas", Modifier.align(Alignment.BottomCenter).padding(bottom = edge).size(zone)) {
-                vm.key(KeyEvent.KEYCODE_DPAD_DOWN)
-            }
-            ArrowZone(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Gauche", Modifier.align(Alignment.CenterStart).padding(start = edge).size(zone)) {
-                vm.key(KeyEvent.KEYCODE_DPAD_LEFT)
-            }
-            ArrowZone(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Droite", Modifier.align(Alignment.CenterEnd).padding(end = edge).size(zone)) {
-                vm.key(KeyEvent.KEYCODE_DPAD_RIGHT)
-            }
+            ArrowZone(Icons.Filled.KeyboardArrowUp, "Haut", Modifier.align(Alignment.TopCenter).padding(top = edge).size(zone), vm, KeyEvent.KEYCODE_DPAD_UP)
+            ArrowZone(Icons.Filled.KeyboardArrowDown, "Bas", Modifier.align(Alignment.BottomCenter).padding(bottom = edge).size(zone), vm, KeyEvent.KEYCODE_DPAD_DOWN)
+            ArrowZone(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Gauche", Modifier.align(Alignment.CenterStart).padding(start = edge).size(zone), vm, KeyEvent.KEYCODE_DPAD_LEFT)
+            ArrowZone(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Droite", Modifier.align(Alignment.CenterEnd).padding(end = edge).size(zone), vm, KeyEvent.KEYCODE_DPAD_RIGHT)
             Box(
                 Modifier
                     .align(Alignment.Center)
@@ -379,9 +398,48 @@ private fun DPad(vm: RemoteViewModel) {
 }
 
 @Composable
-private fun ArrowZone(icon: ImageVector, label: String, modifier: Modifier, onPress: () -> Unit) {
-    Box(modifier.pressable(repeat = true, shape = CircleShape, onPress = onPress), contentAlignment = Alignment.Center) {
+private fun ArrowZone(icon: ImageVector, label: String, modifier: Modifier, vm: RemoteViewModel, keyCode: Int) {
+    Box(modifier.arrowKey(vm, keyCode, CircleShape), contentAlignment = Alignment.Center) {
         Icon(icon, label, tint = Cyan, modifier = Modifier.size(42.dp))
+    }
+}
+
+// ---------- pavé tactile par balayage (v0.1.9) ----------
+
+@Composable
+private fun TouchPad(vm: RemoteViewModel) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .padding(horizontal = 10.dp, vertical = 12.dp)
+            .neonBorder(Cyan, radius = 24.dp, stroke = 1.5.dp, glow = 8.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .swipePad(vm),
+    ) {
+        Icon(Icons.Filled.KeyboardArrowUp, null, tint = Cyan.copy(alpha = 0.35f), modifier = Modifier.align(Alignment.TopCenter).padding(top = 10.dp).size(30.dp))
+        Icon(Icons.Filled.KeyboardArrowDown, null, tint = Cyan.copy(alpha = 0.35f), modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp).size(30.dp))
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, null, tint = Cyan.copy(alpha = 0.35f), modifier = Modifier.align(Alignment.CenterStart).padding(start = 10.dp).size(30.dp))
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Cyan.copy(alpha = 0.35f), modifier = Modifier.align(Alignment.CenterEnd).padding(end = 10.dp).size(30.dp))
+        Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("PAVÉ TACTILE", color = Pink, fontSize = 14.sp, fontWeight = FontWeight.Black, letterSpacing = 3.sp, style = glowText(Pink))
+            Spacer(Modifier.height(6.dp))
+            Text("Glisse pour te déplacer · touche pour OK", color = Muted, fontSize = 12.sp)
+        }
+    }
+}
+
+// ---------- boutons multimédias (v0.1.9) ----------
+
+@Composable
+private fun MediaRow(vm: RemoteViewModel) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        MEDIA_KEYS.forEach { (icon, label, code) ->
+            NeonCircle(icon, label, color = Cyan, size = 44.dp, glow = 5.dp) { vm.key(code) }
+        }
     }
 }
 
@@ -394,9 +452,9 @@ private fun NumPad(vm: RemoteViewModel) {
         listOf(PadKey("4", KeyEvent.KEYCODE_4), PadKey("5", KeyEvent.KEYCODE_5), PadKey("6", KeyEvent.KEYCODE_6)),
         listOf(PadKey("7", KeyEvent.KEYCODE_7), PadKey("8", KeyEvent.KEYCODE_8), PadKey("9", KeyEvent.KEYCODE_9)),
         listOf(
-            PadKey("TV", KeyEvent.KEYCODE_TV, alt = true),
+            PadKey("TV", BTN_TV, alt = true),
             PadKey("0", KeyEvent.KEYCODE_0),
-            PadKey("Menu", KeyEvent.KEYCODE_MENU, alt = true),
+            PadKey("Menu", BTN_MENU, alt = true),
         ),
     )
     Column(
@@ -412,7 +470,7 @@ private fun NumPad(vm: RemoteViewModel) {
                             .weight(1f)
                             .fillMaxHeight()
                             .neonBorder(color, radius = 14.dp, stroke = 1.5.dp, glow = 6.dp)
-                            .pressable(repeat = false, shape = RoundedCornerShape(14.dp)) { vm.key(k.code) },
+                            .pressable(repeat = false, shape = RoundedCornerShape(14.dp)) { vm.padPress(k.code) },
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
@@ -541,7 +599,7 @@ internal fun Modifier.pressable(
     shape: Shape = RectangleShape,
     onPress: () -> Unit,
 ): Modifier {
-    val haptic = LocalHapticFeedback.current
+    val tick = rememberTick()
     val action by rememberUpdatedState(onPress)
     var pressed by remember { mutableStateOf(false) }
     val highlight = LocalPalette.current.accent.copy(alpha = 0.12f)
@@ -560,7 +618,7 @@ internal fun Modifier.pressable(
                             delay(400)
                             while (isActive) {
                                 fired = true
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                tick()
                                 action()
                                 delay(110)
                             }
@@ -572,7 +630,7 @@ internal fun Modifier.pressable(
                     job?.cancel()
                     pressed = false
                     if (up != null && !fired) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        tick()
                         action()
                     }
                 }
@@ -663,211 +721,290 @@ private fun PairingDialog(vm: RemoteViewModel) {
     )
 }
 
-// ---------- réglages ----------
+// ---------- réglages (v0.1.9 : page d'accueil + rubriques) ----------
+
+private enum class SettingsPage(val title: String) {
+    HOME("Réglages"),
+    DISPOSITION("Disposition"),
+    COMPORTEMENT("Comportement"),
+    BOUTONS("Boutons TV et Menu"),
+    APPLIS("Applis et tuiles"),
+    TV("Télévision"),
+    APPARENCE("Apparence"),
+    A_PROPOS("À propos"),
+}
 
 @Composable
 private fun SettingsScreen(vm: RemoteViewModel, onClose: () -> Unit) {
     val p = LocalPalette.current
-    var host by remember { mutableStateOf(vm.host) }
-    var name by remember { mutableStateOf(vm.deviceName) }
-    var showAdd by remember { mutableStateOf(false) }
-    var renameIndex by remember { mutableIntStateOf(-1) }
+    // Premier lancement (aucune TV) : on ouvre directement la rubrique Télévision.
+    var page by rememberSaveable { mutableStateOf(if (vm.host.isBlank()) SettingsPage.TV else SettingsPage.HOME) }
+    BackHandler(enabled = page != SettingsPage.HOME) { page = SettingsPage.HOME }
+    val scroll = rememberScrollState()
+    LaunchedEffect(page) { scroll.scrollTo(0) }
 
     Column(
         Modifier
             .fillMaxSize()
             .systemBarsPadding()
             .imePadding()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scroll)
             .padding(24.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            if (page != SettingsPage.HOME) {
+                IconButton(onClick = { page = SettingsPage.HOME }) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Retour aux Réglages", tint = p.tx, modifier = Modifier.size(28.dp))
+                }
+                Spacer(Modifier.width(6.dp))
+            }
             Text(
-                "Réglages", color = if (p.neon) p.accent else p.tx, fontSize = 30.sp, fontWeight = FontWeight.Black,
+                page.title, color = if (p.neon) p.accent else p.tx,
+                fontSize = if (page == SettingsPage.HOME) 30.sp else 24.sp, fontWeight = FontWeight.Black,
                 style = p.glow(p.accent), modifier = Modifier.weight(1f),
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             IconButton(onClick = onClose) {
                 Icon(Icons.Filled.Close, "Fermer", tint = p.tx, modifier = Modifier.size(30.dp))
             }
         }
 
-        SectionTitle("Thème")
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.s2).padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            ThemeMode.entries.forEach { m ->
-                val sel = vm.themeMode == m
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .height(40.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(if (sel) p.s1 else Color.Transparent)
-                        .pressable(repeat = false, shape = RoundedCornerShape(9.dp)) { vm.chooseTheme(m) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(m.label, color = if (sel) p.tx else p.mu, fontSize = 14.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal)
-                }
-            }
+        when (page) {
+            SettingsPage.HOME -> SettingsHome(vm) { page = it }
+            SettingsPage.DISPOSITION -> DispositionSettings(vm)
+            SettingsPage.COMPORTEMENT -> BehaviorSettings(vm)
+            SettingsPage.BOUTONS -> ButtonsSettings(vm)
+            SettingsPage.APPLIS -> AppsSettings(vm)
+            SettingsPage.TV -> TvSettings(vm, onClose)
+            SettingsPage.APPARENCE -> AppearanceSettings(vm)
+            SettingsPage.A_PROPOS -> AboutSettings(vm)
         }
-        Text("Auto suit le mode clair ou sombre du téléphone.", color = p.mu, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
-        if (vm.themeMode != ThemeMode.NEON) {
-            SectionTitle("Couleur d'accent")
-            Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                Accent.entries.forEach { a ->
-                    val sel = vm.accent == a
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(
-                            Modifier
-                                .size(46.dp)
-                                .neonBorder(if (sel) p.tx else Color.Transparent, stroke = 2.5.dp, glow = 0.dp)
-                                .padding(5.dp)
-                                .clip(CircleShape)
-                                .background(a.color)
-                                .pressable(repeat = false, shape = CircleShape) { vm.chooseAccent(a) },
-                        )
-                        Text(a.label, color = p.mu, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
-                    }
-                }
-            }
-        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
 
-        DisposableEffect(Unit) {
-            vm.startScan()
-            onDispose { vm.stopScan() }
-        }
+@Composable
+private fun SettingsHome(vm: RemoteViewModel, open: (SettingsPage) -> Unit) {
+    val uri = LocalUriHandler.current
+    SectionTitle("Télécommande")
+    MenuRow(
+        "Disposition",
+        (if (vm.navStyle == NavStyle.PAVE) "Pavé tactile" else "Croix directionnelle") + " · " + when (vm.quickBar) {
+            QuickBar.TUILES -> "tuiles"
+            QuickBar.MULTIMEDIA -> "boutons multimédias"
+            QuickBar.AUCUN -> "sans accès rapide"
+        },
+    ) { open(SettingsPage.DISPOSITION) }
+    MenuRow("Comportement", "Flèches maintenues, vibration, écran allumé") { open(SettingsPage.COMPORTEMENT) }
+    MenuRow("Boutons TV et Menu", "TV : ${vm.tvAction.describe()}") { open(SettingsPage.BOUTONS) }
+    MenuRow("Applis et tuiles", "${vm.tiles.size} tuile(s)" + if (vm.viaLauncher) " · via M3DS Launcher" else "") { open(SettingsPage.APPLIS) }
+    MenuRow(
+        "Télévision",
+        when {
+            vm.host.isBlank() -> "Aucune TV choisie"
+            vm.isPaired -> "${vm.deviceName} · appairée"
+            else -> "${vm.deviceName} · à appairer"
+        },
+    ) { open(SettingsPage.TV) }
 
-        SectionTitle("TV")
-        Text(
-            if (vm.foundTvs.isEmpty()) "Recherche des TV Android sur le réseau…" else "TV trouvées : touche la tienne.",
-            color = p.mu, fontSize = 13.sp,
+    SectionTitle("Application")
+    MenuRow("Apparence", "Thème ${vm.themeMode.label}" + if (vm.themeMode != ThemeMode.NEON) " · accent ${vm.accent.label}" else "") {
+        open(SettingsPage.APPARENCE)
+    }
+    MenuRow("Offrir un café à M3DS", "Soutenir l'appli sur Ko-fi", icon = Icons.Filled.LocalCafe) { uri.openSafe(M3dsLinks.KOFI) }
+    MenuRow("À propos", "M3DS Remote v${BuildConfig.VERSION_NAME}") { open(SettingsPage.A_PROPOS) }
+}
+
+/** Ligne de la page d'accueil des Réglages : titre, valeur actuelle, flèche (ou icône). */
+@Composable
+private fun MenuRow(title: String, subtitle: String, icon: ImageVector? = null, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .pressable(repeat = false, shape = RoundedCornerShape(10.dp), onPress = onClick)
+            .padding(horizontal = 4.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = p.tx, fontSize = 18.sp, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = p.mu, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Spacer(Modifier.width(10.dp))
+        Icon(
+            icon ?: Icons.AutoMirrored.Filled.KeyboardArrowRight, null,
+            tint = if (icon != null) p.accent2 else p.mu, modifier = Modifier.size(26.dp),
         )
-        Spacer(Modifier.height(6.dp))
-        vm.foundTvs.forEach { tv ->
-            val selected = tv.host == host
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 4.dp)
-                    .neonBorder(if (selected) p.accent else p.ln, radius = 10.dp, stroke = 1.dp, glow = if (selected && p.neon) 6.dp else 0.dp)
-                    .pressable(repeat = false, shape = RoundedCornerShape(10.dp)) {
-                        host = tv.host
-                        if (name.isBlank() || name == vm.deviceName) name = tv.name
-                    }
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(tv.name, color = p.tx, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(tv.host, color = p.mu, fontSize = 12.sp)
-                }
-                if (selected) Text("choisie", color = p.accent, fontSize = 12.sp)
+    }
+}
+
+/** Carte à choix unique (rubrique Disposition). */
+@Composable
+private fun OptionCard(title: String, description: String, selected: Boolean, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 5.dp)
+            .then(
+                if (p.neon) Modifier.neonBorder(if (selected) p.accent else p.ln, radius = 14.dp, stroke = if (selected) 1.5.dp else 1.dp, glow = if (selected) 6.dp else 0.dp)
+                else Modifier.clip(shape).background(p.s1).border(if (selected) 1.5.dp else 1.dp, if (selected) p.accent else p.ln, shape)
+            )
+            .pressable(repeat = false, shape = shape, onPress = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = p.tx, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(2.dp))
+            Text(description, color = p.mu, fontSize = 13.sp)
+        }
+        Spacer(Modifier.width(12.dp))
+        Text(if (selected) "●" else "○", color = if (selected) p.accent else p.mu, fontSize = 20.sp)
+    }
+}
+
+/** Ligne avec interrupteur (rubrique Comportement, ouverture des applis). */
+@Composable
+private fun ToggleRow(title: String, description: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    val p = LocalPalette.current
+    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = p.tx, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Text(description, color = p.mu, fontSize = 12.sp)
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+@Composable
+private fun DispositionSettings(vm: RemoteViewModel) {
+    SectionTitle("Navigation")
+    OptionCard(
+        "Croix directionnelle",
+        "Flèches et OK, comme sur la télécommande du Player.",
+        vm.navStyle == NavStyle.CROIX,
+    ) { vm.chooseNavStyle(NavStyle.CROIX) }
+    OptionCard(
+        "Pavé tactile",
+        "Glisse le doigt pour te déplacer, touche pour OK. Garde le doigt posé pour continuer dans la même direction.",
+        vm.navStyle == NavStyle.PAVE,
+    ) { vm.chooseNavStyle(NavStyle.PAVE) }
+
+    SectionTitle("Accès rapide")
+    OptionCard("Tuiles", "Tes raccourcis d'applis (Netflix, YouTube, OQEE…).", vm.quickBar == QuickBar.TUILES) {
+        vm.chooseQuickBar(QuickBar.TUILES)
+    }
+    OptionCard("Boutons multimédias", "Précédent, retour rapide, lecture/pause, avance rapide, suivant.", vm.quickBar == QuickBar.MULTIMEDIA) {
+        vm.chooseQuickBar(QuickBar.MULTIMEDIA)
+    }
+    OptionCard("Aucun", "La zone de navigation s'agrandit.", vm.quickBar == QuickBar.AUCUN) {
+        vm.chooseQuickBar(QuickBar.AUCUN)
+    }
+    val p = LocalPalette.current
+    Text(
+        "Le pavé numérique reste accessible en glissant vers la gauche ou avec son bouton en bas de l'écran.",
+        color = p.mu, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp),
+    )
+}
+
+@Composable
+private fun BehaviorSettings(vm: RemoteViewModel) {
+    Spacer(Modifier.height(12.dp))
+    ToggleRow(
+        "Flèches maintenues",
+        "Appui long sur une flèche = touche gardée enfoncée sur la télé, comme la vraie télécommande : le curseur des navigateurs accélère. Désactivé : appuis répétés.",
+        vm.holdArrows,
+    ) { vm.chooseHoldArrows(it) }
+    ToggleRow("Retour haptique", "Une légère vibration à chaque appui.", vm.hapticOn) { vm.chooseHaptic(it) }
+    ToggleRow(
+        "Garder l'écran allumé",
+        "L'écran du téléphone reste allumé tant que M3DS Remote est ouverte.",
+        vm.keepScreenOn,
+    ) { vm.chooseKeepScreenOn(it) }
+}
+
+@Composable
+private fun ButtonsSettings(vm: RemoteViewModel) {
+    val p = LocalPalette.current
+    var editButton by remember { mutableStateOf<String?>(null) }
+    Spacer(Modifier.height(12.dp))
+    Text("Choisis ce que font ces deux boutons du pavé numérique : une touche, une appli ou un lien.", color = p.mu, fontSize = 13.sp)
+    Spacer(Modifier.height(6.dp))
+    listOf("TV" to vm.tvAction, "Menu" to vm.menuAction).forEach { (label, action) ->
+        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Bouton $label", color = p.tx, fontSize = 16.sp)
+                Text(action.describe(), color = p.mu, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            IconButton(onClick = { editButton = label }) {
+                Icon(Icons.Filled.Edit, "Modifier le bouton $label", tint = p.accent)
             }
         }
-        Spacer(Modifier.height(10.dp))
-        OutlinedTextField(
-            value = host,
-            onValueChange = { host = it.trim() },
-            label = { Text("Adresse IP de la TV (si elle n'apparaît pas)") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(10.dp))
-        OutlinedTextField(
-            value = name,
-            onValueChange = { name = it },
-            label = { Text("Nom affiché") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(14.dp))
-        Button(
-            onClick = {
-                vm.saveSettings(host, name)
-                onClose()
+    }
+    editButton?.let { label ->
+        ButtonActionDialog(
+            vm = vm,
+            label = label,
+            current = if (label == "TV") vm.tvAction else vm.menuAction,
+            onSave = {
+                if (label == "TV") vm.chooseTvAction(it) else vm.chooseMenuAction(it)
+                editButton = null
             },
-            enabled = host.isNotBlank(),
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text("Enregistrer") }
+            onClose = { editButton = null },
+        )
+    }
+}
 
-        SectionTitle("Tuiles")
-        if (vm.tiles.isEmpty()) {
-            Text("Aucune tuile pour l'instant.", color = p.mu, fontSize = 14.sp)
-        }
-        vm.tiles.forEachIndexed { i, t ->
-            Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(t.name, color = p.tx, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(t.pkg ?: t.link, color = p.mu, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                val canUp = i > 0
-                val canDown = i < vm.tiles.lastIndex
-                IconButton(onClick = { vm.moveTile(i, -1) }, enabled = canUp) {
-                    Icon(Icons.Filled.KeyboardArrowUp, "Monter", tint = if (canUp) p.tx else p.ln)
-                }
-                IconButton(onClick = { vm.moveTile(i, 1) }, enabled = canDown) {
-                    Icon(Icons.Filled.KeyboardArrowDown, "Descendre", tint = if (canDown) p.tx else p.ln)
-                }
-                IconButton(onClick = { renameIndex = i }) {
-                    Icon(Icons.Filled.Edit, "Renommer", tint = p.accent)
-                }
-                IconButton(onClick = { vm.removeTile(i) }) {
-                    Icon(Icons.Filled.Delete, "Retirer", tint = p.accent2)
-                }
+@Composable
+private fun AppsSettings(vm: RemoteViewModel) {
+    val p = LocalPalette.current
+    var showAdd by remember { mutableStateOf(false) }
+    var renameIndex by remember { mutableIntStateOf(-1) }
+
+    SectionTitle("Ouverture des applis")
+    ToggleRow(
+        "Ouvrir les applis avec M3DS Launcher",
+        "Pour les tuiles et les boutons réglés sur « Appli ». À activer si M3DS Launcher (v0.1.31 ou plus) " +
+            "est installé, par exemple sur le Freebox Player Pop.",
+        vm.viaLauncher,
+    ) { vm.chooseViaLauncher(it) }
+
+    SectionTitle("Tuiles")
+    if (vm.tiles.isEmpty()) {
+        Text("Aucune tuile pour l'instant.", color = p.mu, fontSize = 14.sp)
+    }
+    vm.tiles.forEachIndexed { i, t ->
+        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(t.name, color = p.tx, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(t.pkg ?: t.link, color = p.mu, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            val canUp = i > 0
+            val canDown = i < vm.tiles.lastIndex
+            IconButton(onClick = { vm.moveTile(i, -1) }, enabled = canUp) {
+                Icon(Icons.Filled.KeyboardArrowUp, "Monter", tint = if (canUp) p.tx else p.ln)
+            }
+            IconButton(onClick = { vm.moveTile(i, 1) }, enabled = canDown) {
+                Icon(Icons.Filled.KeyboardArrowDown, "Descendre", tint = if (canDown) p.tx else p.ln)
+            }
+            IconButton(onClick = { renameIndex = i }) {
+                Icon(Icons.Filled.Edit, "Renommer", tint = p.accent)
+            }
+            IconButton(onClick = { vm.removeTile(i) }) {
+                Icon(Icons.Filled.Delete, "Retirer", tint = p.accent2)
             }
         }
-        Spacer(Modifier.height(8.dp))
-        OutlinedButton(onClick = { showAdd = true }, modifier = Modifier.fillMaxWidth()) { Text("Ajouter une tuile") }
-
-        SectionTitle("Appairage")
+    }
+    Spacer(Modifier.height(8.dp))
+    OutlinedButton(onClick = { showAdd = true }, modifier = Modifier.fillMaxWidth()) { Text("Ajouter une tuile") }
+    if (vm.quickBar != QuickBar.TUILES) {
         Text(
-            when {
-                vm.host.isBlank() -> "Choisis d'abord une TV ci-dessus, puis Enregistrer."
-                vm.isPaired -> "Cette télécommande est appairée avec ${vm.host}."
-                else -> "Pas encore appairée avec ${vm.host}."
-            },
-            color = p.tx, fontSize = 15.sp,
+            "Les tuiles sont masquées sur la télécommande : choisis « Tuiles » dans Disposition › Accès rapide pour les afficher.",
+            color = p.mu, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp),
         )
-        Spacer(Modifier.height(10.dp))
-        OutlinedButton(
-            onClick = {
-                onClose()
-                vm.startPairing()
-            },
-            modifier = Modifier.fillMaxWidth(),
-        ) { Text("Appairer à nouveau") }
-        TextButton(onClick = { vm.resetIdentity() }) {
-            Text("Réinitialiser l'identité de la télécommande", color = p.accent2)
-        }
-
-        SectionTitle("À propos")
-        val uri = LocalUriHandler.current
-        Text(
-            "M3DS",
-            color = p.accent2, fontSize = 28.sp, fontWeight = FontWeight.Black, letterSpacing = 8.sp,
-            style = p.glow(p.accent2),
-        )
-        Text("M3DS Remote v${BuildConfig.VERSION_NAME}", color = p.tx, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-        Text("Une appli M3DS, gratuite et sans publicité.", color = p.mu, fontSize = 14.sp)
-        Text("Si elle te rend service, tu peux m'offrir un café.", color = p.mu, fontSize = 14.sp)
-        Spacer(Modifier.height(12.dp))
-        Button(
-            onClick = { uri.openSafe(M3dsLinks.KOFI) },
-            modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.buttonColors(containerColor = p.accent2, contentColor = p.onAccent),
-        ) {
-            Icon(Icons.Filled.LocalCafe, null, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("Offrir un café à M3DS", fontWeight = FontWeight.Bold)
-        }
-        Spacer(Modifier.height(8.dp))
-        OutlinedButton(onClick = { uri.openSafe(M3dsLinks.LINKTREE) }, modifier = Modifier.fillMaxWidth()) { Text("M3DS sur Linktree") }
-        OutlinedButton(onClick = { uri.openSafe(M3dsLinks.GITHUB) }, modifier = Modifier.fillMaxWidth()) { Text("Code source sur GitHub") }
-        Spacer(Modifier.height(12.dp))
-        Text("Protocole Android TV Remote v2 (ports 6466 et 6467)", color = p.mu, fontSize = 13.sp)
-        vm.currentApp?.let { Text("Appli au premier plan : $it", color = p.mu, fontSize = 13.sp) }
     }
 
     if (showAdd) AddTileDialog(vm, onClose = { showAdd = false })
@@ -881,6 +1018,170 @@ private fun SettingsScreen(vm: RemoteViewModel, onClose: () -> Unit) {
             onClose = { renameIndex = -1 },
         )
     }
+}
+
+@Composable
+private fun TvSettings(vm: RemoteViewModel, onClose: () -> Unit) {
+    val p = LocalPalette.current
+    var host by remember { mutableStateOf(vm.host) }
+    var name by remember { mutableStateOf(vm.deviceName) }
+
+    DisposableEffect(Unit) {
+        vm.startScan()
+        onDispose { vm.stopScan() }
+    }
+
+    SectionTitle("TV")
+    Text(
+        if (vm.foundTvs.isEmpty()) "Recherche des TV Android sur le réseau…" else "TV trouvées : touche la tienne.",
+        color = p.mu, fontSize = 13.sp,
+    )
+    Spacer(Modifier.height(6.dp))
+    vm.foundTvs.forEach { tv ->
+        val selected = tv.host == host
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp)
+                .neonBorder(if (selected) p.accent else p.ln, radius = 10.dp, stroke = 1.dp, glow = if (selected && p.neon) 6.dp else 0.dp)
+                .pressable(repeat = false, shape = RoundedCornerShape(10.dp)) {
+                    host = tv.host
+                    if (name.isBlank() || name == vm.deviceName) name = tv.name
+                }
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(tv.name, color = p.tx, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(tv.host, color = p.mu, fontSize = 12.sp)
+            }
+            if (selected) Text("choisie", color = p.accent, fontSize = 12.sp)
+        }
+    }
+    Spacer(Modifier.height(10.dp))
+    OutlinedTextField(
+        value = host,
+        onValueChange = { host = it.trim() },
+        label = { Text("Adresse IP de la TV (si elle n'apparaît pas)") },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Spacer(Modifier.height(10.dp))
+    OutlinedTextField(
+        value = name,
+        onValueChange = { name = it },
+        label = { Text("Nom affiché") },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Spacer(Modifier.height(14.dp))
+    Button(
+        onClick = {
+            vm.saveSettings(host, name)
+            onClose()
+        },
+        enabled = host.isNotBlank(),
+        modifier = Modifier.fillMaxWidth(),
+    ) { Text("Enregistrer") }
+
+    SectionTitle("Appairage")
+    Text(
+        when {
+            vm.host.isBlank() -> "Choisis d'abord une TV ci-dessus, puis Enregistrer."
+            vm.isPaired -> "Cette télécommande est appairée avec ${vm.host}."
+            else -> "Pas encore appairée avec ${vm.host}."
+        },
+        color = p.tx, fontSize = 15.sp,
+    )
+    Spacer(Modifier.height(10.dp))
+    OutlinedButton(
+        onClick = {
+            onClose()
+            vm.startPairing()
+        },
+        modifier = Modifier.fillMaxWidth(),
+    ) { Text("Appairer à nouveau") }
+    TextButton(onClick = { vm.resetIdentity() }) {
+        Text("Réinitialiser l'identité de la télécommande", color = p.accent2)
+    }
+}
+
+@Composable
+private fun AppearanceSettings(vm: RemoteViewModel) {
+    val p = LocalPalette.current
+    SectionTitle("Thème")
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.s2).padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        ThemeMode.entries.forEach { m ->
+            val sel = vm.themeMode == m
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(40.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(if (sel) p.s1 else Color.Transparent)
+                    .pressable(repeat = false, shape = RoundedCornerShape(9.dp)) { vm.chooseTheme(m) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(m.label, color = if (sel) p.tx else p.mu, fontSize = 14.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal)
+            }
+        }
+    }
+    Text("Auto suit le mode clair ou sombre du téléphone.", color = p.mu, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+    if (vm.themeMode != ThemeMode.NEON) {
+        SectionTitle("Couleur d'accent")
+        Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+            Accent.entries.forEach { a ->
+                val sel = vm.accent == a
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        Modifier
+                            .size(46.dp)
+                            .neonBorder(if (sel) p.tx else Color.Transparent, stroke = 2.5.dp, glow = 0.dp)
+                            .padding(5.dp)
+                            .clip(CircleShape)
+                            .background(a.color)
+                            .pressable(repeat = false, shape = CircleShape) { vm.chooseAccent(a) },
+                    )
+                    Text(a.label, color = p.mu, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AboutSettings(vm: RemoteViewModel) {
+    val p = LocalPalette.current
+    val uri = LocalUriHandler.current
+    Spacer(Modifier.height(18.dp))
+    Text(
+        "M3DS",
+        color = p.accent2, fontSize = 28.sp, fontWeight = FontWeight.Black, letterSpacing = 8.sp,
+        style = p.glow(p.accent2),
+    )
+    Text("M3DS Remote v${BuildConfig.VERSION_NAME}", color = p.tx, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+    Text("Une appli M3DS, gratuite et sans publicité.", color = p.mu, fontSize = 14.sp)
+    Text("Si elle te rend service, tu peux m'offrir un café.", color = p.mu, fontSize = 14.sp)
+    Spacer(Modifier.height(12.dp))
+    Button(
+        onClick = { uri.openSafe(M3dsLinks.KOFI) },
+        modifier = Modifier.fillMaxWidth(),
+        colors = ButtonDefaults.buttonColors(containerColor = p.accent2, contentColor = p.onAccent),
+    ) {
+        Icon(Icons.Filled.LocalCafe, null, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(8.dp))
+        Text("Offrir un café à M3DS", fontWeight = FontWeight.Bold)
+    }
+    Spacer(Modifier.height(8.dp))
+    OutlinedButton(onClick = { uri.openSafe(M3dsLinks.LINKTREE) }, modifier = Modifier.fillMaxWidth()) { Text("M3DS sur Linktree") }
+    OutlinedButton(onClick = { uri.openSafe(M3dsLinks.GITHUB) }, modifier = Modifier.fillMaxWidth()) { Text("Code source sur GitHub") }
+    Spacer(Modifier.height(12.dp))
+    Text("Protocole Android TV Remote v2 (ports 6466 et 6467)", color = p.mu, fontSize = 13.sp)
+    vm.currentApp?.let { Text("Appli au premier plan : $it", color = p.mu, fontSize = 13.sp) }
 }
 
 @Composable
@@ -947,6 +1248,125 @@ private fun AddTileDialog(vm: RemoteViewModel, onClose: () -> Unit) {
         },
         dismissButton = { TextButton(onClick = onClose) { Text("Fermer") } },
     )
+}
+
+@Composable
+private fun ButtonActionDialog(
+    vm: RemoteViewModel,
+    label: String,
+    current: ButtonAction,
+    onSave: (ButtonAction) -> Unit,
+    onClose: () -> Unit,
+) {
+    val p = LocalPalette.current
+    var type by remember { mutableStateOf(current.type) }
+    var keyCode by remember { mutableIntStateOf(if (current.type == ActionType.KEY) current.value.toIntOrNull() ?: KeyChoices.ALL[0].second else KeyChoices.ALL[0].second) }
+    var pkg by remember { mutableStateOf(if (current.type == ActionType.APP) current.value else "") }
+    var link by remember { mutableStateOf(if (current.type == ActionType.LINK) current.value else "") }
+
+    val result: ButtonAction? = when (type) {
+        ActionType.KEY -> ButtonAction.key(keyCode)
+        ActionType.APP -> pkg.trim().takeIf { it.isNotEmpty() && !it.contains("://") }?.let { ButtonAction(ActionType.APP, it) }
+        ActionType.LINK -> link.trim().takeIf { it.contains("://") }?.let { ButtonAction(ActionType.LINK, it) }
+    }
+
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Bouton $label") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.s2).padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    ActionType.entries.forEach { t ->
+                        val sel = type == t
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .height(38.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(if (sel) p.s1 else Color.Transparent)
+                                .pressable(repeat = false, shape = RoundedCornerShape(9.dp)) { type = t },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(t.label, color = if (sel) p.tx else p.mu, fontSize = 14.sp, fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                when (type) {
+                    ActionType.KEY -> {
+                        KeyChoices.ALL.forEach { (name, code) ->
+                            ActionChoice(name, keyCode == code) { keyCode = code }
+                        }
+                    }
+                    ActionType.APP -> {
+                        Text("Tes tuiles", color = p.mu, fontSize = 13.sp)
+                        vm.tiles.filter { it.pkg != null }.forEach { t ->
+                            ActionChoice("${t.name} (${t.pkg})", pkg == t.pkg) { pkg = t.pkg!! }
+                        }
+                        val now = vm.currentApp
+                        if (now != null && vm.state == ConnState.CONNECTED) {
+                            Spacer(Modifier.height(6.dp))
+                            Text("Appli affichée sur la télé", color = p.mu, fontSize = 13.sp)
+                            ActionChoice("${TilePresets.byPackage(now)?.name ?: guessName(now)} ($now)", pkg == now) { pkg = now }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = pkg, onValueChange = { pkg = it.trim() },
+                            label = { Text("Identifiant de l'appli") },
+                            placeholder = { Text(ButtonAction.OQEE) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    ActionType.LINK -> {
+                        Text(
+                            "Un lien que le Player sait ouvrir, par exemple celui d'un launcher qui le prend en charge.",
+                            color = p.mu, fontSize = 13.sp,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = link, onValueChange = { link = it.trim() },
+                            label = { Text("Lien") },
+                            placeholder = { Text("m3dslauncher://options") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                TextButton(onClick = { result?.let { vm.runAction(it, force = true) } }, enabled = result != null) {
+                    Text("Tester sur la télé")
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { result?.let(onSave) }, enabled = result != null) { Text("Enregistrer") }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("Annuler") } },
+    )
+}
+
+@Composable
+private fun ActionChoice(text: String, selected: Boolean, onClick: () -> Unit) {
+    val p = LocalPalette.current
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (selected) p.s2 else Color.Transparent)
+            .pressable(repeat = false, shape = RoundedCornerShape(8.dp), onPress = onClick)
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(if (selected) "●" else "○", color = if (selected) p.accent else p.mu, fontSize = 14.sp)
+        Spacer(Modifier.width(10.dp))
+        Text(text, color = p.tx, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
 }
 
 @Composable

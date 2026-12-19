@@ -19,10 +19,18 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import android.net.Uri
+import android.view.KeyEvent
 import javax.net.ssl.SSLException
 
 enum class ConnState { DISCONNECTED, CONNECTING, CONNECTED, NEED_PAIRING, ERROR }
 enum class PairingStep { IDLE, STARTING, WAITING_CODE, CHECKING }
+
+/** v0.1.9 : zone de navigation (croix directionnelle ou pavé tactile par balayage). */
+enum class NavStyle { CROIX, PAVE }
+
+/** v0.1.9 : bandeau d'accès rapide au-dessus de la navigation. */
+enum class QuickBar { TUILES, MULTIMEDIA, AUCUN }
 
 class RemoteViewModel(app: Application) : AndroidViewModel(app), RemoteClient.Listener {
 
@@ -99,6 +107,129 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app), RemoteClient.Li
     /** Tuiles de raccourcis, enregistrées dans le téléphone. */
     val tiles = mutableStateListOf<Tile>().apply { addAll(loadTiles()) }
 
+    /** Boutons configurables TV et Menu (v0.1.6). */
+    var tvAction by mutableStateOf(
+        ButtonAction.decode(prefs.getString(KEY_BTN_TV, null))
+            ?: if (tiles.any { it.pkg == ButtonAction.OQEE }) ButtonAction(ActionType.APP, ButtonAction.OQEE)
+            else ButtonAction.key(KeyEvent.KEYCODE_TV)
+    )
+        private set
+    var menuAction by mutableStateOf(
+        ButtonAction.decode(prefs.getString(KEY_BTN_MENU, null)) ?: ButtonAction.key(KeyEvent.KEYCODE_INFO)
+    )
+        private set
+
+    fun chooseTvAction(a: ButtonAction) {
+        failedLinks.clear()
+        tvAction = a
+        prefs.edit().putString(KEY_BTN_TV, a.encode()).apply()
+    }
+
+    fun chooseMenuAction(a: ButtonAction) {
+        failedLinks.clear()
+        menuAction = a
+        prefs.edit().putString(KEY_BTN_MENU, a.encode()).apply()
+    }
+
+    fun pressTv() = runAction(tvAction)
+    fun pressMenu() = runAction(menuAction)
+
+    /** force = bouton « Tester » : on réessaie même un lien qui a déjà échoué. */
+    fun runAction(a: ButtonAction, force: Boolean = false) {
+        when (a.type) {
+            ActionType.KEY -> a.value.toIntOrNull()?.let { key(it) }
+            ActionType.APP -> launchApp(appLink(a.value), force)
+            ActionType.LINK -> launchApp(a.value, force)
+        }
+    }
+
+    /** v0.1.7 : ouvrir les applis via M3DS Launcher (le Player Pop ne gère pas market://launch). */
+    var viaLauncher by mutableStateOf(prefs.getBoolean(KEY_VIA_LAUNCHER, false))
+        private set
+
+    fun chooseViaLauncher(on: Boolean) {
+        viaLauncher = on
+        prefs.edit().putBoolean(KEY_VIA_LAUNCHER, on).apply()
+        failedLinks.clear()
+        notice = null
+    }
+
+    // ---------- disposition et comportement (v0.1.9) ----------
+
+    var navStyle by mutableStateOf(
+        runCatching { NavStyle.valueOf(prefs.getString(KEY_NAV, null) ?: NavStyle.CROIX.name) }.getOrDefault(NavStyle.CROIX)
+    )
+        private set
+    var quickBar by mutableStateOf(
+        runCatching { QuickBar.valueOf(prefs.getString(KEY_QUICK, null) ?: QuickBar.TUILES.name) }.getOrDefault(QuickBar.TUILES)
+    )
+        private set
+
+    /** Vibration à l'appui des boutons (activée par défaut, comme avant). */
+    var hapticOn by mutableStateOf(prefs.getBoolean(KEY_HAPTIC, true))
+        private set
+
+    /** Appui long sur les flèches = vraie touche maintenue (sinon appuis répétés comme avant). */
+    var holdArrows by mutableStateOf(prefs.getBoolean(KEY_HOLD_ARROWS, true))
+        private set
+
+    /** Écran du téléphone toujours allumé pendant l'utilisation (désactivé par défaut). */
+    var keepScreenOn by mutableStateOf(prefs.getBoolean(KEY_SCREEN_ON, false))
+        private set
+
+    fun chooseNavStyle(v: NavStyle) {
+        navStyle = v
+        prefs.edit().putString(KEY_NAV, v.name).apply()
+    }
+
+    fun chooseQuickBar(v: QuickBar) {
+        quickBar = v
+        prefs.edit().putString(KEY_QUICK, v.name).apply()
+    }
+
+    fun chooseHaptic(on: Boolean) {
+        hapticOn = on
+        prefs.edit().putBoolean(KEY_HAPTIC, on).apply()
+    }
+
+    fun chooseHoldArrows(on: Boolean) {
+        holdArrows = on
+        prefs.edit().putBoolean(KEY_HOLD_ARROWS, on).apply()
+    }
+
+    fun chooseKeepScreenOn(on: Boolean) {
+        keepScreenOn = on
+        prefs.edit().putBoolean(KEY_SCREEN_ON, on).apply()
+    }
+
+    fun appLink(pkg: String): String =
+        if (viaLauncher) "m3dslauncher://open?pkg=${Uri.encode(pkg)}" else "market://launch?id=$pkg"
+
+    fun openTile(t: Tile) = launchApp(t.pkg?.let { appLink(it) } ?: t.link)
+
+    /** Message affiché même connecté (lien refusé par le Player), fermé par « OK ». */
+    var notice by mutableStateOf<String?>(null)
+        private set
+
+    fun dismissNotice() {
+        notice = null
+    }
+
+    private val failedLinks = mutableSetOf<String>()
+    private var lastLink: String? = null
+    private var lastLinkAt = 0L
+
+    private fun failMessage(link: String): String = when {
+        link.startsWith("market://") ->
+            "Le Player n'a pas pu ouvrir cette appli. Avec M3DS Launcher, active « Ouvrir les applis avec M3DS Launcher » dans les Réglages."
+        link.startsWith("m3dslauncher://") ->
+            "Le Player n'a pas pu ouvrir ce lien : vérifie que M3DS Launcher est installé et à jour (v0.1.31 ou plus)."
+        else -> "Le Player n'a pas pu ouvrir ce lien : $link. Vérifie-le dans les Réglages."
+    }
+
+    /** Appui sur Marche pendant que le Player était injoignable (veille) : on le rejoue à la reconnexion. */
+    private var pendingPowerAt = 0L
+
     @Volatile private var client: RemoteClient? = null
     private var pairing: PairingClient? = null
     private var active = false
@@ -148,14 +279,29 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app), RemoteClient.Li
                 client = c
                 state = ConnState.CONNECTED
                 message = null
+                replayPendingPower(c)
             } catch (e: SSLException) {
                 state = ConnState.NEED_PAIRING
                 message = "Le Player ne reconnaît pas cette télécommande : relance l'appairage."
             } catch (e: Exception) {
                 state = ConnState.ERROR
-                message = "Player injoignable (${e.message ?: e.javaClass.simpleName}). Nouvel essai…"
+                message = if (pendingPowerAt != 0L)
+                    "Player en veille ou injoignable : il s'allumera dès qu'il répond. Nouvel essai…"
+                else
+                    "Player injoignable (${e.message ?: e.javaClass.simpleName}). Nouvel essai…"
                 scheduleReconnect()
             }
+        }
+    }
+
+    private fun replayPendingPower(c: RemoteClient) {
+        val at = pendingPowerAt
+        pendingPowerAt = 0L
+        if (at == 0L || System.currentTimeMillis() - at > POWER_PENDING_MS) return
+        viewModelScope.launch {
+            // Le Player annonce son état juste après la connexion : on ne l'éteint pas s'il est déjà allumé.
+            delay(1_200)
+            if (client === c && state == ConnState.CONNECTED && powerOn != true) c.sendKey(KeyEvent.KEYCODE_POWER)
         }
     }
 
@@ -177,12 +323,58 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app), RemoteClient.Li
 
     fun key(keyCode: Int) {
         val c = client
-        if (c != null && state == ConnState.CONNECTED) c.sendKey(keyCode) else connect()
+        if (c != null && state == ConnState.CONNECTED) {
+            c.sendKey(keyCode)
+            return
+        }
+        if (keyCode == KeyEvent.KEYCODE_POWER && isPaired) {
+            pendingPowerAt = System.currentTimeMillis()
+            powerOn = null
+            message = "Player en veille ? Il s'allumera dès qu'il répond."
+            if (state == ConnState.ERROR) {
+                reconnectJob?.cancel()
+                state = ConnState.DISCONNECTED
+            }
+        }
+        connect()
     }
 
-    fun launchApp(link: String) {
+    /** Flèche maintenue : START_LONG maintenant, END_LONG au relâchement (keyHoldEnd). */
+    private var heldKey: Int? = null
+    private var heldClient: RemoteClient? = null
+
+    fun keyHoldStart(keyCode: Int) {
         val c = client
-        if (c != null && state == ConnState.CONNECTED) c.launchApp(link) else connect()
+        if (c != null && state == ConnState.CONNECTED) {
+            c.sendKey(keyCode, RemoteClient.DIRECTION_START_LONG)
+            heldKey = keyCode
+            heldClient = c
+        } else {
+            connect()
+        }
+    }
+
+    fun keyHoldEnd(keyCode: Int) {
+        val c = heldClient
+        if (heldKey == keyCode && c != null && c === client) c.sendKey(keyCode, RemoteClient.DIRECTION_END_LONG)
+        if (heldKey == keyCode) {
+            heldKey = null
+            heldClient = null
+        }
+    }
+
+    fun launchApp(link: String, force: Boolean = false) {
+        if (!force && link in failedLinks) {
+            // Ce lien a déjà fait couper la connexion : on ne le renvoie pas en boucle.
+            notice = failMessage(link)
+            return
+        }
+        val c = client
+        if (c != null && state == ConnState.CONNECTED) {
+            lastLink = link
+            lastLinkAt = System.currentTimeMillis()
+            c.launchApp(link)
+        } else connect()
     }
 
     fun sendText(text: String) {
@@ -356,6 +548,13 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app), RemoteClient.Li
         viewModelScope.launch {
             if (this@RemoteViewModel.client !== client) return@launch
             this@RemoteViewModel.client = null
+            // Le Player coupe la connexion juste après un lien qu'il ne sait pas ouvrir.
+            val link = lastLink
+            lastLink = null
+            if (link != null && System.currentTimeMillis() - lastLinkAt < LINK_FAIL_MS) {
+                failedLinks.add(link)
+                notice = failMessage(link)
+            }
             if (!active) return@launch
             state = ConnState.ERROR
             message = "Connexion perdue, reconnexion…"
@@ -389,6 +588,16 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app), RemoteClient.Li
         const val KEY_TILES = "tiles"
         const val KEY_THEME = "theme"
         const val KEY_ACCENT = "accent"
+        const val KEY_BTN_TV = "btn_tv"
+        const val KEY_BTN_MENU = "btn_menu"
+        const val POWER_PENDING_MS = 60_000L
+        const val KEY_VIA_LAUNCHER = "via_launcher"
+        const val KEY_NAV = "nav_style"
+        const val KEY_QUICK = "quick_bar"
+        const val KEY_HAPTIC = "haptic"
+        const val KEY_HOLD_ARROWS = "hold_arrows"
+        const val KEY_SCREEN_ON = "keep_screen_on"
+        const val LINK_FAIL_MS = 2_500L
         const val DEFAULT_NAME = "Ma TV"
         const val LEGACY_NAME = "pop"
         const val CLIENT_NAME = "M3DS Remote"

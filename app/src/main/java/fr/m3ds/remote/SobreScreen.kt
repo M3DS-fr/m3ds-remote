@@ -90,14 +90,22 @@ fun SobreRemoteScreen(vm: RemoteViewModel, onSettings: () -> Unit, onKeyboard: (
             .padding(horizontal = 18.dp, vertical = 10.dp)
     ) {
         SobreTopBar(vm, onSettings)
-        if (vm.state != ConnState.CONNECTED) {
+        if (vm.state != ConnState.CONNECTED || vm.notice != null) {
             Spacer(Modifier.height(8.dp))
             SobreBanner(vm)
         }
         Spacer(Modifier.height(8.dp))
-        SobreTiles(vm)
+        when (vm.quickBar) {
+            QuickBar.TUILES -> SobreTiles(vm)
+            QuickBar.MULTIMEDIA -> SobreMediaRow(vm)
+            QuickBar.AUCUN -> Unit
+        }
         HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth()) { page ->
-            if (page == 0) SobreDPad(vm) else SobreNumPad(vm)
+            if (page == 0) {
+                if (vm.navStyle == NavStyle.PAVE) SobreTouchPad(vm) else SobreDPad(vm)
+            } else {
+                SobreNumPad(vm)
+            }
         }
         Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.Center) {
             repeat(2) { i ->
@@ -177,7 +185,7 @@ private fun SobreIconButton(icon: ImageVector, label: String, tint: Color, size:
 @Composable
 private fun SobreBanner(vm: RemoteViewModel) {
     val p = LocalPalette.current
-    val text = vm.message ?: when (vm.state) {
+    val text = vm.notice ?: vm.message ?: when (vm.state) {
         ConnState.CONNECTING -> "Connexion au Player…"
         ConnState.NEED_PAIRING -> "Appairage nécessaire avec la TV"
         else -> "Déconnecté"
@@ -192,7 +200,9 @@ private fun SobreBanner(vm: RemoteViewModel) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(text, color = p.tx, fontSize = 14.sp, modifier = Modifier.weight(1f))
-        if (vm.state != ConnState.CONNECTING) {
+        if (vm.notice != null) {
+            TextButton(onClick = { vm.dismissNotice() }) { Text("OK") }
+        } else if (vm.state != ConnState.CONNECTING) {
             if (vm.isPaired) TextButton(onClick = { vm.connect() }) { Text("Réessayer") }
             if (vm.state == ConnState.NEED_PAIRING || vm.state == ConnState.ERROR) {
                 TextButton(onClick = { vm.startPairing() }) { Text("Appairer") }
@@ -226,7 +236,7 @@ private fun SobreTiles(vm: RemoteViewModel) {
                     .clip(shape)
                     .background(p.s1)
                     .border(if (active) BorderStroke(1.5.dp, p.accent) else BorderStroke(1.dp, p.ln), shape)
-                    .pressable(repeat = false, shape = shape) { vm.launchApp(t.link) }
+                    .pressable(repeat = false, shape = shape) { vm.openTile(t) }
                     .padding(horizontal = 14.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -250,18 +260,10 @@ private fun SobreDPad(vm: RemoteViewModel) {
         ) {
             val zone = d * 0.26f
             val edge = d * 0.03f
-            SobreArrow(Icons.Filled.KeyboardArrowUp, "Haut", Modifier.align(Alignment.TopCenter).padding(top = edge).size(zone)) {
-                vm.key(KeyEvent.KEYCODE_DPAD_UP)
-            }
-            SobreArrow(Icons.Filled.KeyboardArrowDown, "Bas", Modifier.align(Alignment.BottomCenter).padding(bottom = edge).size(zone)) {
-                vm.key(KeyEvent.KEYCODE_DPAD_DOWN)
-            }
-            SobreArrow(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Gauche", Modifier.align(Alignment.CenterStart).padding(start = edge).size(zone)) {
-                vm.key(KeyEvent.KEYCODE_DPAD_LEFT)
-            }
-            SobreArrow(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Droite", Modifier.align(Alignment.CenterEnd).padding(end = edge).size(zone)) {
-                vm.key(KeyEvent.KEYCODE_DPAD_RIGHT)
-            }
+            SobreArrow(Icons.Filled.KeyboardArrowUp, "Haut", Modifier.align(Alignment.TopCenter).padding(top = edge).size(zone), vm, KeyEvent.KEYCODE_DPAD_UP)
+            SobreArrow(Icons.Filled.KeyboardArrowDown, "Bas", Modifier.align(Alignment.BottomCenter).padding(bottom = edge).size(zone), vm, KeyEvent.KEYCODE_DPAD_DOWN)
+            SobreArrow(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Gauche", Modifier.align(Alignment.CenterStart).padding(start = edge).size(zone), vm, KeyEvent.KEYCODE_DPAD_LEFT)
+            SobreArrow(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Droite", Modifier.align(Alignment.CenterEnd).padding(end = edge).size(zone), vm, KeyEvent.KEYCODE_DPAD_RIGHT)
             Box(
                 Modifier
                     .align(Alignment.Center)
@@ -278,10 +280,61 @@ private fun SobreDPad(vm: RemoteViewModel) {
 }
 
 @Composable
-private fun SobreArrow(icon: ImageVector, label: String, modifier: Modifier, onPress: () -> Unit) {
+private fun SobreArrow(icon: ImageVector, label: String, modifier: Modifier, vm: RemoteViewModel, keyCode: Int) {
     val p = LocalPalette.current
-    Box(modifier.pressable(repeat = true, shape = CircleShape, onPress = onPress), contentAlignment = Alignment.Center) {
+    Box(modifier.arrowKey(vm, keyCode, CircleShape), contentAlignment = Alignment.Center) {
         Icon(icon, label, tint = p.tx, modifier = Modifier.size(38.dp))
+    }
+}
+
+/** Pavé tactile par balayage (v0.1.9). */
+@Composable
+private fun SobreTouchPad(vm: RemoteViewModel) {
+    val p = LocalPalette.current
+    val shape = RoundedCornerShape(24.dp)
+    Box(
+        Modifier
+            .fillMaxSize()
+            .padding(horizontal = 8.dp, vertical = 10.dp)
+            .clip(shape)
+            .background(p.s1)
+            .border(1.dp, p.ln, shape)
+            .swipePad(vm),
+    ) {
+        val hint = p.mu.copy(alpha = 0.5f)
+        Icon(Icons.Filled.KeyboardArrowUp, null, tint = hint, modifier = Modifier.align(Alignment.TopCenter).padding(top = 10.dp).size(28.dp))
+        Icon(Icons.Filled.KeyboardArrowDown, null, tint = hint, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp).size(28.dp))
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, null, tint = hint, modifier = Modifier.align(Alignment.CenterStart).padding(start = 10.dp).size(28.dp))
+        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = hint, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 10.dp).size(28.dp))
+        Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("Pavé tactile", color = p.tx, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(4.dp))
+            Text("Glisse pour te déplacer · touche pour OK", color = p.mu, fontSize = 12.sp)
+        }
+    }
+}
+
+/** Bandeau « Boutons multimédias » (v0.1.9). */
+@Composable
+private fun SobreMediaRow(vm: RemoteViewModel) {
+    val p = LocalPalette.current
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        MEDIA_KEYS.forEach { (icon, label, code) ->
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(p.s2)
+                    .pressable(repeat = false, shape = CircleShape) { vm.key(code) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(icon, label, tint = p.tx, modifier = Modifier.size(22.dp))
+            }
+        }
     }
 }
 
@@ -293,9 +346,9 @@ private fun SobreNumPad(vm: RemoteViewModel) {
         listOf(SobreKey("4", KeyEvent.KEYCODE_4), SobreKey("5", KeyEvent.KEYCODE_5), SobreKey("6", KeyEvent.KEYCODE_6)),
         listOf(SobreKey("7", KeyEvent.KEYCODE_7), SobreKey("8", KeyEvent.KEYCODE_8), SobreKey("9", KeyEvent.KEYCODE_9)),
         listOf(
-            SobreKey("TV", KeyEvent.KEYCODE_TV, outlined = true),
+            SobreKey("TV", BTN_TV, outlined = true),
             SobreKey("0", KeyEvent.KEYCODE_0),
-            SobreKey("Menu", KeyEvent.KEYCODE_MENU, outlined = true),
+            SobreKey("Menu", BTN_MENU, outlined = true),
         ),
     )
     Column(
@@ -313,7 +366,7 @@ private fun SobreNumPad(vm: RemoteViewModel) {
                             .clip(shape)
                             .background(if (k.outlined) Color.Transparent else p.s1)
                             .border(1.dp, if (k.outlined) p.ln else Color.Transparent, shape)
-                            .pressable(repeat = false, shape = shape) { vm.key(k.code) },
+                            .pressable(repeat = false, shape = shape) { vm.padPress(k.code) },
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(

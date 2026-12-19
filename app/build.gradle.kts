@@ -20,8 +20,8 @@ android {
         applicationId = "fr.m3ds.remote"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.1.5"
+        versionCode = 10
+        versionName = "0.1.9"
     }
 
     signingConfigs {
