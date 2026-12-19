@@ -326,6 +326,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app), RemoteClient.Li
     private fun closeClient() {
         client?.close()
         client = null
+        imeDirect = false
     }
 
     // ---------- commandes ----------
@@ -386,8 +387,54 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app), RemoteClient.Li
         } else connect()
     }
 
+    /** Ancienne méthode (texte direct), gardée pour les télés qui envoient les compteurs IME. */
     fun sendText(text: String) {
         client?.sendText(text)
+    }
+
+    // ---------- clavier (v0.2.1) ----------
+
+    /** La télé a signalé un champ de saisie : le mode direct (avec accents) est possible. */
+    var imeDirect by mutableStateOf(false)
+        private set
+
+    /** Réglage : toujours envoyer des touches, même si la télé propose le mode direct. */
+    var forceKeyMode by mutableStateOf(prefs.getBoolean(KEY_FORCE_KEYS, false))
+        private set
+
+    fun chooseForceKeyMode(on: Boolean) {
+        forceKeyMode = on
+        prefs.edit().putBoolean(KEY_FORCE_KEYS, on).apply()
+    }
+
+    /** Mode utilisé par la fenêtre Clavier : touches si la télé n'a rien signalé (Player Pop) ou si c'est forcé. */
+    val keyTyping: Boolean get() = forceKeyMode || !imeDirect
+
+    /**
+     * Le champ du téléphone est passé de [old] à [new].
+     * Mode direct : on remplace tout le texte du champ de la télé (comme avant).
+     * Mode touches : on efface ce qui a changé (touche Effacer) puis on tape les nouveaux caractères,
+     * comme un clavier branché sur la télé. Accents remplacés par la lettre simple.
+     */
+    fun typeText(old: String, new: String) {
+        val c = client
+        if (c == null || state != ConnState.CONNECTED) {
+            connect()
+            return
+        }
+        if (!keyTyping) {
+            c.sendText(new)
+            return
+        }
+        val common = old.commonPrefixWith(new).length
+        repeat(old.length - common) { c.sendKey(KeyEvent.KEYCODE_DEL) }
+        for (ch in new.substring(common)) {
+            for (k in KeyMap.keysFor(ch)) c.sendKey(k)
+        }
+    }
+
+    override fun onImeField(client: RemoteClient) {
+        viewModelScope.launch { if (this@RemoteViewModel.client === client) imeDirect = true }
     }
 
     // ---------- tuiles ----------
@@ -557,6 +604,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app), RemoteClient.Li
         viewModelScope.launch {
             if (this@RemoteViewModel.client !== client) return@launch
             this@RemoteViewModel.client = null
+            imeDirect = false
             // Le Player coupe la connexion juste après un lien qu'il ne sait pas ouvrir.
             val link = lastLink
             lastLink = null
@@ -606,6 +654,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app), RemoteClient.Li
         const val KEY_HAPTIC = "haptic"
         const val KEY_HOLD_ARROWS = "hold_arrows"
         const val KEY_SWIPE_HOLD = "swipe_hold"
+        const val KEY_FORCE_KEYS = "force_key_mode"
         const val KEY_SCREEN_ON = "keep_screen_on"
         const val LINK_FAIL_MS = 2_500L
         const val DEFAULT_NAME = "Ma TV"

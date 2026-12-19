@@ -21,6 +21,9 @@ class RemoteClient(
         fun onVolume(level: Int, max: Int, isMuted: Boolean)
         fun onCurrentApp(pkg: String)
         fun onDisconnected(client: RemoteClient, error: Exception?)
+
+        /** v0.2.1 : la télé a signalé un champ de saisie (compteurs IME reçus) : le texte direct est possible. */
+        fun onImeField(client: RemoteClient) {}
     }
 
     @Volatile private var socket: SSLSocket? = null
@@ -133,6 +136,7 @@ class RemoteClient(
             m.has(21) -> m.msg(21)?.let { b ->
                 imeCounter = b.int(1).toInt()
                 fieldCounter = b.int(2).toInt()
+                listener.onImeField(this)
             }
             m.has(3) -> Log.w(TAG, "Le Player a signalé une erreur")
         }

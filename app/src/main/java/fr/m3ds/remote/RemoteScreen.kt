@@ -649,13 +649,20 @@ private fun KeyboardDialog(vm: RemoteViewModel, onClose: () -> Unit) {
         title = { Text("Clavier") },
         text = {
             Column {
-                Text("Sélectionne d'abord un champ de saisie sur la télé. Le texte s'écrit en direct.", fontSize = 13.sp)
+                Text("Sélectionne d'abord le champ de saisie sur la télé avec OK, puis écris ici.", fontSize = 13.sp)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    if (vm.keyTyping) "Mode touches : lettres sans accents (é → e), en minuscules."
+                    else "Mode direct : le texte s'écrit tel quel, accents compris.",
+                    fontSize = 12.sp, color = LocalPalette.current.mu,
+                )
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = text,
                     onValueChange = {
+                        val old = text
                         text = it
-                        vm.sendText(it)
+                        vm.typeText(old, it)
                     },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().focusRequester(focus),
@@ -665,6 +672,12 @@ private fun KeyboardDialog(vm: RemoteViewModel, onClose: () -> Unit) {
                         onClose()
                     }),
                 )
+                if (vm.imeDirect) {
+                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Forcer le mode touches", fontSize = 13.sp, modifier = Modifier.weight(1f))
+                        Switch(checked = vm.forceKeyMode, onCheckedChange = { vm.chooseForceKeyMode(it) })
+                    }
+                }
             }
         },
         confirmButton = {
