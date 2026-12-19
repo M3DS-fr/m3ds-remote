@@ -11,6 +11,7 @@ Une appli **M3DS**, gratuite et open source (licence MIT).
 - Marche/veille, pavé directionnel + OK, Retour, Accueil
 - Flèches maintenues : un appui long garde la touche enfoncée sur la TV, comme la vraie télécommande (le curseur des navigateurs accélère)
 - Pavé tactile par balayage, au choix à la place de la croix : glisse pour te déplacer, touche pour OK (aucune appli à installer sur la TV)
+- Pavé tactile « mode maintenu » : tant que le doigt glisse, la flèche reste enfoncée sur la TV (le curseur des navigateurs file), relâchée dès que le doigt s'arrête ou change de direction
 - Accès rapide au choix au-dessus de la navigation : tuiles, boutons multimédias (précédent, retour rapide, lecture/pause, avance rapide, suivant) ou rien
 - Volume +/− (appui long = répétition), sourdine, chaînes +/−
 - Pavé numérique, touches TV et Menu, lecture/pause
@@ -22,7 +23,8 @@ Une appli **M3DS**, gratuite et open source (licence MIT).
 - Si le Player refuse un lien, un message clair s'affiche au lieu de déconnexions à répétition
 - Détection automatique des TV du réseau
 - Thème clair, sombre (automatique selon le téléphone) ou Néon, avec 3 couleurs d'accent
-- Réglages rangés par rubriques : Disposition, Comportement (flèches maintenues, vibration, écran allumé), Boutons TV et Menu, Applis et tuiles, Télévision, Apparence, À propos
+- Réglages rangés par rubriques : Disposition, Comportement (flèches et pavé maintenus, vibration, écran allumé), Boutons TV et Menu, Applis et tuiles, Télévision, Apparence, À propos
+- Test « souris Bluetooth » (À propos) : vérifie si ton téléphone peut servir de vraie souris pour la TV, en vue de la prochaine version
 - Aucune pub, aucun compte, aucune donnée envoyée sur Internet : l'appli parle seulement à ta TV, sur ton réseau local
 
 ## Compatibilité

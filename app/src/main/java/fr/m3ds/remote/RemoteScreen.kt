@@ -795,7 +795,7 @@ private fun SettingsHome(vm: RemoteViewModel, open: (SettingsPage) -> Unit) {
             QuickBar.AUCUN -> "sans accès rapide"
         },
     ) { open(SettingsPage.DISPOSITION) }
-    MenuRow("Comportement", "Flèches maintenues, vibration, écran allumé") { open(SettingsPage.COMPORTEMENT) }
+    MenuRow("Comportement", "Flèches et pavé maintenus, vibration, écran allumé") { open(SettingsPage.COMPORTEMENT) }
     MenuRow("Boutons TV et Menu", "TV : ${vm.tvAction.describe()}") { open(SettingsPage.BOUTONS) }
     MenuRow("Applis et tuiles", "${vm.tiles.size} tuile(s)" + if (vm.viaLauncher) " · via M3DS Launcher" else "") { open(SettingsPage.APPLIS) }
     MenuRow(
@@ -889,7 +889,8 @@ private fun DispositionSettings(vm: RemoteViewModel) {
     ) { vm.chooseNavStyle(NavStyle.CROIX) }
     OptionCard(
         "Pavé tactile",
-        "Glisse le doigt pour te déplacer, touche pour OK. Garde le doigt posé pour continuer dans la même direction.",
+        if (vm.swipeHold) "Glisse le doigt pour te déplacer, touche pour OK. Un long glissement garde la flèche enfoncée (curseur des navigateurs)."
+        else "Glisse le doigt pour te déplacer, touche pour OK. Garde le doigt posé pour continuer dans la même direction.",
         vm.navStyle == NavStyle.PAVE,
     ) { vm.chooseNavStyle(NavStyle.PAVE) }
 
@@ -915,9 +916,14 @@ private fun BehaviorSettings(vm: RemoteViewModel) {
     Spacer(Modifier.height(12.dp))
     ToggleRow(
         "Flèches maintenues",
-        "Appui long sur une flèche = touche gardée enfoncée sur la télé, comme la vraie télécommande : le curseur des navigateurs accélère. Désactivé : appuis répétés.",
+        "Croix directionnelle : appui long sur une flèche = touche gardée enfoncée sur la télé, comme la vraie télécommande : le curseur des navigateurs accélère. Désactivé : appuis répétés.",
         vm.holdArrows,
     ) { vm.chooseHoldArrows(it) }
+    ToggleRow(
+        "Pavé tactile : mode maintenu",
+        "Tant que ton doigt glisse dans une direction, la flèche reste enfoncée sur la télé (le curseur des navigateurs file) ; elle est relâchée quand le doigt s'arrête ou change de direction. Désactivé : une flèche par pas, doigt posé = appuis répétés.",
+        vm.swipeHold,
+    ) { vm.chooseSwipeHold(it) }
     ToggleRow("Retour haptique", "Une légère vibration à chaque appui.", vm.hapticOn) { vm.chooseHaptic(it) }
     ToggleRow(
         "Garder l'écran allumé",
@@ -1182,6 +1188,8 @@ private fun AboutSettings(vm: RemoteViewModel) {
     Spacer(Modifier.height(12.dp))
     Text("Protocole Android TV Remote v2 (ports 6466 et 6467)", color = p.mu, fontSize = 13.sp)
     vm.currentApp?.let { Text("Appli au premier plan : $it", color = p.mu, fontSize = 13.sp) }
+    Spacer(Modifier.height(18.dp))
+    BtMouseTestSection()
 }
 
 @Composable

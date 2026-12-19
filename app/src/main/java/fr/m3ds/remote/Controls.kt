@@ -120,9 +120,14 @@ internal fun Modifier.holdable(
 }
 
 /**
- * Pavé tactile par balayage (v0.1.9) : glisser le doigt envoie des flèches (une par pas),
- * garder le doigt posé après un glissement continue dans la même direction,
+ * Pavé tactile par balayage : glisser le doigt envoie des flèches (une par pas),
  * toucher sans glisser = OK. Fonctionne sur toute TV Android, sans rien installer dessus.
+ *
+ * - Option « Pavé tactile : mode maintenu » désactivée (comportement v0.1.9) : garder le doigt posé
+ *   après un glissement continue dans la même direction (appuis répétés).
+ * - Option activée (v0.2.0) : quand le glissement continue dans une direction, la flèche reste
+ *   enfoncée sur la télé (START_LONG) tant que le doigt avance ; elle est relâchée (END_LONG) dès que
+ *   le doigt s'arrête, change de direction ou se lève. Petit glissement ou toucher = comme avant.
  */
 @Composable
 internal fun Modifier.swipePad(vm: RemoteViewModel): Modifier {
@@ -131,8 +136,10 @@ internal fun Modifier.swipePad(vm: RemoteViewModel): Modifier {
     return this.pointerInput(Unit) {
         val stepPx = 42.dp.toPx()
         val stillPx = 3.dp.toPx()
+        val segmentPx = 10.dp.toPx()
         val slop = viewConfiguration.touchSlop
         awaitEachGesture {
+            val holdMode = model.swipeHold
             val down = awaitFirstDown(requireUnconsumed = false)
             val downAt = SystemClock.uptimeMillis()
             var acc = Offset.Zero
@@ -140,43 +147,100 @@ internal fun Modifier.swipePad(vm: RemoteViewModel): Modifier {
             var lastDir: Int? = null
             var lastStepAt = 0L
             var stillSince = downAt
+            // Mode maintenu
+            var held: Int? = null          // flèche actuellement enfoncée sur la télé
+            var runDir: Int? = null        // direction des derniers pas
+            var runCount = 0               // nombre de pas consécutifs dans runDir
+            var pos = down.position        // position actuelle du doigt
+            var anchor = down.position     // début du dernier segment de mouvement
+            var anchorAt = downAt
+            fun release() {
+                val k = held ?: return
+                held = null
+                model.keyHoldEnd(k)
+            }
             fun send(dir: Int) {
-                tick()
-                model.key(dir)
                 lastDir = dir
                 lastStepAt = SystemClock.uptimeMillis()
+                if (!holdMode) {
+                    tick()
+                    model.key(dir)
+                    return
+                }
+                if (held == dir) return // flèche déjà enfoncée : la télé avance toute seule
+                runCount = if (runDir == dir) runCount + 1 else 1
+                runDir = dir
+                tick()
+                if (runCount >= SWIPE_HOLD_AFTER_STEPS) {
+                    held = dir
+                    model.keyHoldStart(dir)
+                } else {
+                    model.key(dir)
+                }
             }
-            while (true) {
-                val ev = if (lastDir != null) withTimeoutOrNull(40L) { awaitPointerEvent() } else awaitPointerEvent()
-                val now = SystemClock.uptimeMillis()
-                if (ev != null) {
-                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                    if (!ch.pressed) break
-                    val d = ch.positionChange()
-                    if (d != Offset.Zero) {
-                        ch.consume()
-                        moved += d.getDistance()
-                        acc += d
-                        if (d.getDistance() > stillPx) stillSince = now
-                    }
-                    val ax = abs(acc.x)
-                    val ay = abs(acc.y)
-                    if (maxOf(ax, ay) >= stepPx) {
-                        if (ax >= ay) {
-                            send(if (acc.x > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT)
-                            acc = Offset(acc.x - sign(acc.x) * stepPx, 0f)
-                        } else {
-                            send(if (acc.y > 0) KeyEvent.KEYCODE_DPAD_DOWN else KeyEvent.KEYCODE_DPAD_UP)
-                            acc = Offset(0f, acc.y - sign(acc.y) * stepPx)
+            try {
+                while (true) {
+                    val waitShort = lastDir != null || held != null
+                    val ev = if (waitShort) withTimeoutOrNull(40L) { awaitPointerEvent() } else awaitPointerEvent()
+                    val now = SystemClock.uptimeMillis()
+                    if (ev != null) {
+                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!ch.pressed) break
+                        val d = ch.positionChange()
+                        if (d != Offset.Zero) {
+                            ch.consume()
+                            moved += d.getDistance()
+                            acc += d
+                            pos += d
+                            if (d.getDistance() > stillPx) stillSince = now
                         }
-                        stillSince = now
+                        if (holdMode) {
+                            val seg = pos - anchor
+                            if (seg.getDistance() >= segmentPx) {
+                                // Changement de direction : on relâche tout de suite, sans attendre un pas complet.
+                                val h = held
+                                if (h != null && leftDirection(h, seg)) {
+                                    release()
+                                    runDir = null
+                                    runCount = 0
+                                    acc = Offset.Zero
+                                }
+                                anchor = pos
+                                anchorAt = now
+                            }
+                        }
+                        val ax = abs(acc.x)
+                        val ay = abs(acc.y)
+                        if (maxOf(ax, ay) >= stepPx) {
+                            if (ax >= ay) {
+                                send(if (acc.x > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT)
+                                acc = Offset(acc.x - sign(acc.x) * stepPx, 0f)
+                            } else {
+                                send(if (acc.y > 0) KeyEvent.KEYCODE_DPAD_DOWN else KeyEvent.KEYCODE_DPAD_UP)
+                                acc = Offset(0f, acc.y - sign(acc.y) * stepPx)
+                            }
+                            stillSince = now
+                        }
+                    }
+                    if (holdMode) {
+                        // Doigt arrêté : on relâche la flèche ; il faudra reglisser pour repartir.
+                        if (held != null && now - anchorAt >= SWIPE_HOLD_RELEASE_MS) {
+                            release()
+                            runDir = null
+                            runCount = 0
+                            acc = Offset.Zero
+                        }
+                    } else {
+                        // Doigt immobile après un glissement : on continue dans la même direction (v0.1.9).
+                        val dir = lastDir
+                        if (dir != null && now - stillSince >= SWIPE_REPEAT_AFTER_MS && now - lastStepAt >= SWIPE_REPEAT_EVERY_MS) {
+                            send(dir)
+                        }
                     }
                 }
-                // Doigt immobile après un glissement : on continue dans la même direction.
-                val dir = lastDir
-                if (dir != null && now - stillSince >= SWIPE_REPEAT_AFTER_MS && now - lastStepAt >= SWIPE_REPEAT_EVERY_MS) {
-                    send(dir)
-                }
+            } finally {
+                // Doigt levé, geste annulé ou pavé retiré de l'écran : jamais de flèche bloquée.
+                release()
             }
             if (lastDir == null && moved < slop && SystemClock.uptimeMillis() - downAt < TAP_MAX_MS) {
                 tick()
@@ -184,6 +248,21 @@ internal fun Modifier.swipePad(vm: RemoteViewModel): Modifier {
             }
         }
     }
+}
+
+/**
+ * Le segment de mouvement [seg] quitte-t-il la direction de la flèche enfoncée [key] ?
+ * Oui s'il recule, ou s'il part franchement de côté (plus de 2 fois plus que vers l'avant) :
+ * une diagonale légère ne relâche pas la flèche.
+ */
+private fun leftDirection(key: Int, seg: Offset): Boolean {
+    val (along, cross) = when (key) {
+        KeyEvent.KEYCODE_DPAD_RIGHT -> seg.x to abs(seg.y)
+        KeyEvent.KEYCODE_DPAD_LEFT -> -seg.x to abs(seg.y)
+        KeyEvent.KEYCODE_DPAD_DOWN -> seg.y to abs(seg.x)
+        else -> -seg.y to abs(seg.x)
+    }
+    return along <= 0f || cross > 2f * along
 }
 
 /** Touches du bandeau « Boutons multimédias » (v0.1.9). */
@@ -199,3 +278,5 @@ private const val HOLD_DELAY_MS = 400L
 private const val SWIPE_REPEAT_AFTER_MS = 350L
 private const val SWIPE_REPEAT_EVERY_MS = 120L
 private const val TAP_MAX_MS = 450L
+private const val SWIPE_HOLD_AFTER_STEPS = 2
+private const val SWIPE_HOLD_RELEASE_MS = 150L
