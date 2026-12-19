@@ -15,7 +15,7 @@ Une appli **M3DS**, gratuite et open source (licence MIT).
 - Accès rapide au choix au-dessus de la navigation : tuiles, boutons multimédias (précédent, retour rapide, lecture/pause, avance rapide, suivant) ou rien
 - Volume +/− (appui long = répétition), sourdine, chaînes +/−
 - Pavé numérique, touches TV et Menu, lecture/pause
-- Clavier : sélectionne le champ sur la TV avec OK, puis écris sur le téléphone. Mode touches automatique pour les TV qui n'acceptent pas le texte direct (Freebox Pop) : lettres sans accents, en minuscules ; mode direct, accents compris, sur les autres
+- Clavier : le texte s'écrit en direct dans le champ sélectionné sur la TV
 - Tuiles de raccourcis personnalisables (Netflix, YouTube, myCANAL, Prime Video, Disney+ ou n'importe quelle appli)
 - Boutons TV et Menu configurables : une touche, une appli (par exemple OQEE) ou un lien
 - Bouton marche : si le Player est en veille, l'appui est gardé et envoyé dès qu'il répond
