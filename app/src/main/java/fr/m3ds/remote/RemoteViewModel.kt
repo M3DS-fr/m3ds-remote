@@ -173,10 +173,6 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app), RemoteClient.Li
     var holdArrows by mutableStateOf(prefs.getBoolean(KEY_HOLD_ARROWS, true))
         private set
 
-    /** v0.2.0 : pavé tactile, la flèche reste enfoncée tant que le doigt glisse (activé par défaut). */
-    var swipeHold by mutableStateOf(prefs.getBoolean(KEY_SWIPE_HOLD, true))
-        private set
-
     /** Écran du téléphone toujours allumé pendant l'utilisation (désactivé par défaut). */
     var keepScreenOn by mutableStateOf(prefs.getBoolean(KEY_SCREEN_ON, false))
         private set
@@ -199,11 +195,6 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app), RemoteClient.Li
     fun chooseHoldArrows(on: Boolean) {
         holdArrows = on
         prefs.edit().putBoolean(KEY_HOLD_ARROWS, on).apply()
-    }
-
-    fun chooseSwipeHold(on: Boolean) {
-        swipeHold = on
-        prefs.edit().putBoolean(KEY_SWIPE_HOLD, on).apply()
     }
 
     fun chooseKeepScreenOn(on: Boolean) {
@@ -605,7 +596,6 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app), RemoteClient.Li
         const val KEY_QUICK = "quick_bar"
         const val KEY_HAPTIC = "haptic"
         const val KEY_HOLD_ARROWS = "hold_arrows"
-        const val KEY_SWIPE_HOLD = "swipe_hold"
         const val KEY_SCREEN_ON = "keep_screen_on"
         const val LINK_FAIL_MS = 2_500L
         const val DEFAULT_NAME = "Ma TV"
