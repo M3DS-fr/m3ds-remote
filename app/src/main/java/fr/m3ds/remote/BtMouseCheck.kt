@@ -43,7 +43,7 @@ import kotlin.coroutines.resume
  * rien n'est appairé, rien ne change sur la télé.
  */
 enum class BtMouseStatus(val ok: Boolean, val title: String, val detail: String) {
-    COMPATIBLE(true, "Compatible ✓", "Ton téléphone peut servir de souris Bluetooth. La souris arrivera dans la prochaine version."),
+    COMPATIBLE(true, "Compatible ✓", "Ton téléphone peut servir de souris Bluetooth. Pour l'essayer : Réglages › Disposition › Souris Bluetooth."),
     OLD_ANDROID(false, "Non compatible", "Il faut Android 9 ou plus récent pour la souris Bluetooth."),
     NO_BLUETOOTH(false, "Non compatible", "Cet appareil n'a pas de Bluetooth."),
     BT_OFF(false, "Bluetooth désactivé", "Active le Bluetooth du téléphone puis relance le test."),
@@ -114,7 +114,7 @@ object BtMouseCheck {
     }
 
     @RequiresApi(Build.VERSION_CODES.P)
-    private fun sdpSettings() = BluetoothHidDeviceAppSdpSettings(
+    internal fun sdpSettings() = BluetoothHidDeviceAppSdpSettings(
         "M3DS Remote",
         "Souris M3DS Remote",
         "M3DS",

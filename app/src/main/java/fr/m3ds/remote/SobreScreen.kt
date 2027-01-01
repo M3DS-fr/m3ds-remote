@@ -102,7 +102,11 @@ fun SobreRemoteScreen(vm: RemoteViewModel, onSettings: () -> Unit, onKeyboard: (
         }
         HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth()) { page ->
             if (page == 0) {
-                if (vm.navStyle == NavStyle.PAVE) SobreTouchPad(vm) else SobreDPad(vm)
+                when (vm.navStyle) {
+                    NavStyle.CROIX -> SobreDPad(vm)
+                    NavStyle.PAVE -> SobreTouchPad(vm)
+                    NavStyle.SOURIS -> MousePad(vm)
+                }
             } else {
                 SobreNumPad(vm)
             }

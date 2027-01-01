@@ -14,7 +14,8 @@ import java.net.Inet4Address
  */
 class TvDiscovery(context: Context, private val onUpdate: (List<FoundTv>) -> Unit) {
 
-    data class FoundTv(val name: String, val host: String)
+    /** [bt] : adresse Bluetooth, quand la TV l'annonce. */
+    data class FoundTv(val name: String, val host: String, val bt: String? = null)
 
     private val nsd = context.applicationContext.getSystemService(Context.NSD_SERVICE) as NsdManager
     private val main = Handler(Looper.getMainLooper())
@@ -88,7 +89,10 @@ class TvDiscovery(context: Context, private val onUpdate: (List<FoundTv>) -> Uni
                             // On garde de préférence l'adresse IPv4.
                             val old = found[serviceInfo.serviceName]
                             if (ip != null && (old == null || addr is Inet4Address)) {
-                                found[serviceInfo.serviceName] = FoundTv(serviceInfo.serviceName, ip)
+                                found[serviceInfo.serviceName] = FoundTv(
+                                    serviceInfo.serviceName, ip,
+                                    serviceInfo.attributes["bt"]?.let { BtAddress.find(String(it)) } ?: old?.bt,
+                                )
                                 publish()
                             }
                         }

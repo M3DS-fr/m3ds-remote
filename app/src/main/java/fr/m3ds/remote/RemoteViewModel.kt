@@ -26,8 +26,8 @@ import javax.net.ssl.SSLException
 enum class ConnState { DISCONNECTED, CONNECTING, CONNECTED, NEED_PAIRING, ERROR }
 enum class PairingStep { IDLE, STARTING, WAITING_CODE, CHECKING }
 
-/** v0.1.9 : zone de navigation (croix directionnelle ou pavé tactile par balayage). */
-enum class NavStyle { CROIX, PAVE }
+/** v0.1.9 : zone de navigation (croix directionnelle, pavé tactile par balayage ou, en v0.2.1, souris Bluetooth). */
+enum class NavStyle { CROIX, PAVE, SOURIS }
 
 /** v0.1.9 : bandeau d'accès rapide au-dessus de la navigation. */
 enum class QuickBar { TUILES, MULTIMEDIA, AUCUN }
@@ -36,6 +36,9 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app), RemoteClient.Li
 
     private val prefs = app.getSharedPreferences("m3ds_remote", Context.MODE_PRIVATE)
     private val identity = Identity(app)
+
+    /** v0.2.1 : souris Bluetooth, active seulement quand sa zone est affichée. */
+    val mouse = BtMouse(app, viewModelScope)
 
     init {
         // Reprise des versions 0.1.0 / 0.1.1 : l'IP et le nom étaient des valeurs par défaut non enregistrées.
@@ -82,6 +85,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app), RemoteClient.Li
     private val discovery = TvDiscovery(app) { list ->
         foundTvs.clear()
         foundTvs.addAll(list)
+        learnBt(list)
     }
     var pairedHost by mutableStateOf(prefs.getString(KEY_PAIRED, null))
         private set
@@ -288,6 +292,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app), RemoteClient.Li
                 client = c
                 state = ConnState.CONNECTED
                 message = null
+                c.btAddress?.let { saveHostBt(it) }
                 replayPendingPower(c)
             } catch (e: SSLException) {
                 state = ConnState.NEED_PAIRING
@@ -504,6 +509,9 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app), RemoteClient.Li
         host = h
         deviceName = n
         if (hostChanged) {
+            hostBt = null
+            prefs.edit().remove(KEY_HOST_BT).apply()
+            learnBt(foundTvs)
             closeClient()
             state = if (isPaired) ConnState.DISCONNECTED else ConnState.NEED_PAIRING
             powerOn = null
@@ -619,6 +627,27 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app), RemoteClient.Li
         }
     }
 
+    // ---------- adresse Bluetooth de la TV choisie (v0.2.1) ----------
+
+    /** Adresse Bluetooth de la TV choisie en Wi-Fi : la souris s'appaire avec elle, pas avec une voisine du même nom. */
+    var hostBt by mutableStateOf(prefs.getString(KEY_HOST_BT, null))
+        private set
+
+    private fun saveHostBt(address: String) {
+        if (address == hostBt) return
+        hostBt = address
+        prefs.edit().putString(KEY_HOST_BT, address).apply()
+    }
+
+    private fun learnBt(list: List<TvDiscovery.FoundTv>) {
+        list.firstOrNull { it.host == host && host.isNotBlank() }?.bt?.let { saveHostBt(it) }
+    }
+
+    /** Écran souris : si l'adresse est encore inconnue, on la cherche dans les annonces du réseau local. */
+    private val btDiscovery = TvDiscovery(app) { learnBt(it) }
+
+    fun searchHostBt(on: Boolean) = if (on) btDiscovery.start() else btDiscovery.stop()
+
     // ---------- détection des TV ----------
 
     fun startScan() {
@@ -633,8 +662,10 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app), RemoteClient.Li
 
     override fun onCleared() {
         discovery.stop()
+        btDiscovery.stop()
         closeClient()
         pairing?.close()
+        mouse.release()
         super.onCleared()
     }
 
@@ -650,6 +681,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app), RemoteClient.Li
         const val POWER_PENDING_MS = 60_000L
         const val KEY_VIA_LAUNCHER = "via_launcher"
         const val KEY_NAV = "nav_style"
+        const val KEY_HOST_BT = "host_bt"
         const val KEY_QUICK = "quick_bar"
         const val KEY_HAPTIC = "haptic"
         const val KEY_HOLD_ARROWS = "hold_arrows"

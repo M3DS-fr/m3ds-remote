@@ -103,6 +103,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalView
@@ -176,8 +177,10 @@ fun RemoteApp(vm: RemoteViewModel) {
         }
     }
     // v0.1.9 : écran du téléphone toujours allumé si l'option est activée.
-    DisposableEffect(view, vm.keepScreenOn) {
-        view.keepScreenOn = vm.keepScreenOn
+    // v0.2.1 : et pendant l'utilisation de la souris, qu'Android coupe dès que l'écran s'éteint.
+    val awake = vm.keepScreenOn || vm.mouse.keepAwake
+    DisposableEffect(view, awake) {
+        view.keepScreenOn = awake
         onDispose { view.keepScreenOn = false }
     }
     CompositionLocalProvider(LocalHapticsOn provides vm.hapticOn) {
@@ -235,7 +238,11 @@ private fun RemoteScreen(vm: RemoteViewModel, onSettings: () -> Unit, onKeyboard
         }
         HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth()) { page ->
             if (page == 0) {
-                if (vm.navStyle == NavStyle.PAVE) TouchPad(vm) else DPad(vm)
+                when (vm.navStyle) {
+                    NavStyle.CROIX -> DPad(vm)
+                    NavStyle.PAVE -> TouchPad(vm)
+                    NavStyle.SOURIS -> MousePad(vm)
+                }
             } else {
                 NumPad(vm)
             }
@@ -802,7 +809,11 @@ private fun SettingsHome(vm: RemoteViewModel, open: (SettingsPage) -> Unit) {
     SectionTitle("Télécommande")
     MenuRow(
         "Disposition",
-        (if (vm.navStyle == NavStyle.PAVE) "Pavé tactile" else "Croix directionnelle") + " · " + when (vm.quickBar) {
+        when (vm.navStyle) {
+            NavStyle.CROIX -> "Croix directionnelle"
+            NavStyle.PAVE -> "Pavé tactile"
+            NavStyle.SOURIS -> "Souris Bluetooth"
+        } + " · " + when (vm.quickBar) {
             QuickBar.TUILES -> "tuiles"
             QuickBar.MULTIMEDIA -> "boutons multimédias"
             QuickBar.AUCUN -> "sans accès rapide"
@@ -906,6 +917,13 @@ private fun DispositionSettings(vm: RemoteViewModel) {
         else "Glisse le doigt pour te déplacer, touche pour OK. Garde le doigt posé pour continuer dans la même direction.",
         vm.navStyle == NavStyle.PAVE,
     ) { vm.chooseNavStyle(NavStyle.PAVE) }
+    if (BtMouse.isOffered(LocalContext.current)) {
+        OptionCard(
+            "Souris Bluetooth (essai)",
+            "Le téléphone devient une vraie souris pour la télé. L'appairage se fait ensuite sur l'écran de la télécommande.",
+            vm.navStyle == NavStyle.SOURIS,
+        ) { vm.chooseNavStyle(NavStyle.SOURIS) }
+    }
 
     SectionTitle("Accès rapide")
     OptionCard("Tuiles", "Tes raccourcis d'applis (Netflix, YouTube, OQEE…).", vm.quickBar == QuickBar.TUILES) {

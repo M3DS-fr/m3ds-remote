@@ -12,6 +12,7 @@ Une appli **M3DS**, gratuite et open source (licence MIT).
 - Flèches maintenues : un appui long garde la touche enfoncée sur la TV, comme la vraie télécommande (le curseur des navigateurs accélère)
 - Pavé tactile par balayage, au choix à la place de la croix : glisse pour te déplacer, touche pour OK (aucune appli à installer sur la TV)
 - Pavé tactile « mode maintenu » : tant que le doigt glisse, la flèche reste enfoncée sur la TV (le curseur des navigateurs file), relâchée dès que le doigt s'arrête ou change de direction
+- Souris Bluetooth (essai, Android 9 ou plus) : le téléphone s'appaire à la TV comme une vraie souris et déplace le curseur. Active seulement quand son écran est affiché
 - Accès rapide au choix au-dessus de la navigation : tuiles, boutons multimédias (précédent, retour rapide, lecture/pause, avance rapide, suivant) ou rien
 - Volume +/− (appui long = répétition), sourdine, chaînes +/−
 - Pavé numérique, touches TV et Menu, lecture/pause
@@ -24,7 +25,7 @@ Une appli **M3DS**, gratuite et open source (licence MIT).
 - Détection automatique des TV du réseau
 - Thème clair, sombre (automatique selon le téléphone) ou Néon, avec 3 couleurs d'accent
 - Réglages rangés par rubriques : Disposition, Comportement (flèches et pavé maintenus, vibration, écran allumé), Boutons TV et Menu, Applis et tuiles, Télévision, Apparence, À propos
-- Test « souris Bluetooth » (À propos) : vérifie si ton téléphone peut servir de vraie souris pour la TV, en vue de la prochaine version
+- Test « souris Bluetooth » (À propos) : vérifie si ton téléphone peut servir de vraie souris pour la TV
 - Aucune pub, aucun compte, aucune donnée envoyée sur Internet : l'appli parle seulement à ta TV, sur ton réseau local
 
 ## Compatibilité
@@ -49,7 +50,7 @@ L'appairage ne se fait qu'une fois.
 
 ## Compiler soi-même
 
-Ouvre le dossier avec Android Studio, puis **Run ▶** ou **Build › Build APK(s)**. Pour un APK signé, copie `keystore.properties.exemple` en `keystore.properties` et remplis-le, ou utilise **Build › Generate Signed App Bundle / APK**.
+Ouvre le dossier avec Android Studio, puis **Run ▶** ou **Build › Build APK(s)** : tu obtiens une version de développement, « M3DS Remote essai », qui s'installe à côté de l'appli normale. Pour un APK signé, copie `keystore.properties.exemple` en `keystore.properties` et remplis-le, ou utilise **Build › Generate Signed App Bundle / APK**.
 
 ## Soutenir M3DS
 
