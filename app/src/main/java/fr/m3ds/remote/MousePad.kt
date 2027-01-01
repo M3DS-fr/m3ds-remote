@@ -26,6 +26,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,7 +55,14 @@ private const val CURSOR_SPEED = 2f
 internal fun MousePad(vm: RemoteViewModel) {
     val p = LocalPalette.current
     val mouse = vm.mouse
+    LaunchedEffect(vm.hostBt) { mouse.aim(vm.hostBt) }
+    LifecycleStartEffect(vm.hostBt == null) {
+        // Adresse Bluetooth de la TV encore inconnue : on la cherche sur le réseau local tant que l'écran est ouvert.
+        vm.searchHostBt(vm.hostBt == null)
+        onStopOrDispose { vm.searchHostBt(false) }
+    }
     LifecycleStartEffect(mouse) {
+        mouse.aim(vm.hostBt)
         mouse.start()
         onStopOrDispose { mouse.stop() }
     }
@@ -71,7 +83,7 @@ internal fun MousePad(vm: RemoteViewModel) {
             }
         }
     } else {
-        Box(frame, contentAlignment = Alignment.Center) { MouseSetup(mouse) }
+        Box(frame, contentAlignment = Alignment.Center) { MouseSetup(mouse, vm.deviceName) }
     }
 }
 
@@ -93,7 +105,7 @@ private fun Modifier.cursorPad(mouse: BtMouse): Modifier = pointerInput(mouse) {
 }
 
 @Composable
-private fun MouseSetup(mouse: BtMouse) {
+private fun MouseSetup(mouse: BtMouse, tvName: String) {
     val p = LocalPalette.current
     val ctx = LocalContext.current
 
@@ -109,16 +121,22 @@ private fun MouseSetup(mouse: BtMouse) {
             )
         }.onFailure { mouse.visibilityRefused() }
     }
+    // Action demandée avant la question d'autorisation : appairage direct ou téléphone visible.
+    var direct by remember { mutableStateOf(true) }
+    fun proceed() {
+        if (direct && mouse.target != null) mouse.pairDirect(tvName) else makeVisible()
+    }
     val askPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         if (!BtMouse.missingPermissions(ctx)) {
             if (mouse.state == MouseState.NO_PERMISSION) mouse.retry()
-            makeVisible()
+            proceed()
         }
     }
     val askBluetooth = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { }
 
-    fun pair() {
-        if (BtMouse.missingPermissions(ctx)) askPermissions.launch(BtMouse.permissions()) else makeVisible()
+    fun pair(toTarget: Boolean) {
+        direct = toTarget
+        if (BtMouse.missingPermissions(ctx)) askPermissions.launch(BtMouse.permissions()) else proceed()
     }
 
     Column(
@@ -130,7 +148,7 @@ private fun MouseSetup(mouse: BtMouse) {
         when (mouse.state) {
             MouseState.NO_PERMISSION -> {
                 Info("Autorise « Appareils à proximité » pour utiliser la souris. Si Android ne pose plus la question : Paramètres du téléphone › Applis › M3DS Remote.")
-                Button(onClick = { askPermissions.launch(BtMouse.permissions()) }) { Text("Autoriser et appairer") }
+                Button(onClick = { pair(true) }) { Text("Autoriser et appairer") }
             }
             MouseState.BT_OFF -> {
                 Info("Le Bluetooth du téléphone est désactivé.")
@@ -148,15 +166,19 @@ private fun MouseSetup(mouse: BtMouse) {
                 if (mouse.pairing) TextButton(onClick = { mouse.cancelPairing() }) { Text("Annuler") }
             }
             MouseState.READY, MouseState.CONNECTED -> if (mouse.pairing) {
-                PairingSteps(mouse)
+                PairingSteps(mouse, tvName)
             } else {
                 mouse.message?.let { Info(it) }
                 if (mouse.hasHost) {
                     Button(onClick = { mouse.reconnect() }) { Text("Reconnecter ${mouse.hostName}") }
-                    TextButton(onClick = { pair() }) { Text("Appairer de nouveau") }
+                    TextButton(onClick = { pair(true) }) { Text("Appairer de nouveau") }
+                } else if (mouse.target != null) {
+                    Info("Allume « $tvName » (la TV choisie en Wi-Fi), puis accepte la demande sur la télé et sur le téléphone.")
+                    Button(onClick = { pair(true) }) { Text("Appairer avec $tvName") }
+                    TextButton(onClick = { pair(false) }) { Text("Autre méthode") }
                 } else {
                     Info("Garde la télécommande du Player sous la main, puis appaire le téléphone.")
-                    Button(onClick = { pair() }) { Text("Appairer la souris") }
+                    Button(onClick = { pair(false) }) { Text("Appairer la souris") }
                 }
             }
         }
@@ -165,8 +187,18 @@ private fun MouseSetup(mouse: BtMouse) {
 }
 
 @Composable
-private fun PairingSteps(mouse: BtMouse) {
+private fun PairingSteps(mouse: BtMouse, tvName: String) {
     val p = LocalPalette.current
+    if (mouse.direct) {
+        Info(
+            "Accepte la demande sur « $tvName » et sur le téléphone.\n" +
+                "Rien sur la télé ? Ouvre Paramètres › Télécommandes et accessoires › Ajouter un accessoire, puis réessaie."
+        )
+        mouse.message?.let { Text(it, color = p.tx, fontSize = 13.sp, textAlign = TextAlign.Center) }
+        OutlinedButton(onClick = { mouse.pairDirect(tvName) }) { Text("Réessayer") }
+        TextButton(onClick = { mouse.cancelPairing() }) { Text("Annuler") }
+        return
+    }
     Info(
         "1. Sur le Player : Paramètres › Télécommandes et accessoires › Ajouter un accessoire.\n" +
             "2. Choisis « ${mouse.phoneName()} », puis accepte sur la télé et sur le téléphone."
@@ -179,7 +211,13 @@ private fun PairingSteps(mouse: BtMouse) {
         }
         mouse.found.forEach { h ->
             TextButton(onClick = { mouse.pairWith(h) }) {
-                Text(h.name + if (h.bonded) " (déjà associé)" else "")
+                Text(
+                    "${h.name} · …${h.suffix}" + when {
+                        h.address == mouse.target -> " (ta TV)"
+                        h.bonded -> " (déjà associé)"
+                        else -> ""
+                    }
+                )
             }
         }
     }

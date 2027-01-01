@@ -20,7 +20,7 @@ android {
         applicationId = "fr.m3ds.remote"
         minSdk = 26
         targetSdk = 35
-        versionCode = 13
+        versionCode = 14
         versionName = "0.2.1"
     }
 

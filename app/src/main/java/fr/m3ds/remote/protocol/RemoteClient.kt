@@ -1,7 +1,9 @@
 package fr.m3ds.remote.protocol
 
 import android.util.Log
+import fr.m3ds.remote.BtAddress
 import java.io.IOException
+import java.security.cert.X509Certificate
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -29,6 +31,9 @@ class RemoteClient(
     @Volatile private var socket: SSLSocket? = null
     private val closed = AtomicBoolean(false)
     private val writer = Executors.newSingleThreadExecutor()
+    /** Adresse Bluetooth lue dans le certificat de la télé, si elle y figure (v0.2.1). */
+    @Volatile var btAddress: String? = null
+        private set
     @Volatile private var imeCounter = 0
     @Volatile private var fieldCounter = 0
 
@@ -40,6 +45,9 @@ class RemoteClient(
         try {
             val s = identity.openSocket(host, PORT)
             socket = s
+            btAddress = runCatching {
+                (s.session.peerCertificates.firstOrNull() as? X509Certificate)?.let { BtAddress.find(it.subjectX500Principal.name) }
+            }.getOrNull()
             s.soTimeout = 8_000
             val first = Frame.read(s.inputStream) ?: throw IOException("le Player a fermé la connexion")
             handle(ProtoMsg.parse(first))
