@@ -15,6 +15,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import androidx.annotation.RequiresApi
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -79,7 +80,14 @@ class BtMouse(private val app: Application, private val scope: CoroutineScope) {
         private set
 
     /** Une télé est mémorisée, et c'est bien celle qui est choisie en Wi-Fi. */
-    val hasHost: Boolean get() = hostName != null && (target == null || target == hostAddress)
+    val hasHost: Boolean get() = (target ?: hostAddress)?.let { it in confirmed } == true
+
+    /** Télés avec lesquelles la souris a vraiment tenu : les seules que le téléphone rappelle de lui-même. */
+    private var confirmed by mutableStateOf(prefs.getStringSet(KEY_CONFIRMED, null).orEmpty().toSet())
+
+    /** La télé coupe la liaison dès qu'elle est ouverte par le téléphone. */
+    var refused by mutableStateOf(false)
+        private set
 
     /** Appairage en cours : on accepte une nouvelle télé. */
     var pairing by mutableStateOf(false)
@@ -102,8 +110,12 @@ class BtMouse(private val app: Application, private val scope: CoroutineScope) {
     private var session = 0 // les réponses tardives d'une session précédente sont ignorées
     private var registerJob: Job? = null
     private var connectJob: Job? = null
+    private var waitJob: Job? = null
+    private var confirmJob: Job? = null
+    private var connectedAt = 0L
     private var lostRegistrations = 0
     private var bondTarget: String? = null
+    private var rebond: String? = null // ancienne association en cours de suppression
     private var pairOnly: String? = null // appairage direct : seule cette télé est acceptée
 
     // ---------- journal de l'essai (copié par l'utilisateur, jamais envoyé) ----------
@@ -111,8 +123,8 @@ class BtMouse(private val app: Application, private val scope: CoroutineScope) {
     private val log = ArrayDeque<String>()
 
     private fun note(text: String) {
-        if (log.size >= 60) log.removeFirst()
-        log.addLast(SimpleDateFormat("HH:mm:ss", Locale.FRANCE).format(Date()) + " " + text)
+        if (log.size >= 90) log.removeFirst()
+        log.addLast(SimpleDateFormat("HH:mm:ss.SSS", Locale.FRANCE).format(Date()) + " " + text)
     }
 
     fun report(): String =
@@ -142,6 +154,8 @@ class BtMouse(private val app: Application, private val scope: CoroutineScope) {
         if (!active) return
         active = false
         pairing = false
+        refused = false
+        rebond = null
         message = null
         stopScan()
         runCatching { app.unregisterReceiver(receiver) }
@@ -240,6 +254,9 @@ class BtMouse(private val app: Application, private val scope: CoroutineScope) {
         session++
         registerJob?.cancel()
         connectJob?.cancel()
+        waitJob?.cancel()
+        confirmJob?.cancel()
+        connectedAt = 0L
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
         val h = hid ?: return
         hid = null
@@ -253,10 +270,9 @@ class BtMouse(private val app: Application, private val scope: CoroutineScope) {
     private fun onRegistered() {
         state = MouseState.READY
         val saved = target ?: hostAddress ?: return
-        if (pairing) return
+        if (pairing || saved !in confirmed) return // jamais reliée : l'écran propose l'appairage
         val bonded = safe { adapter?.bondedDevices }.orEmpty().firstOrNull { it.address == saved }
         if (bonded == null) {
-            if (saved != hostAddress) return // autre télé choisie en Wi-Fi, jamais appairée : l'écran propose de le faire
             note("télé mémorisée, mais plus associée au téléphone")
             message = "La télé n'est plus associée au téléphone : relance l'appairage."
         } else {
@@ -303,21 +319,30 @@ class BtMouse(private val app: Application, private val scope: CoroutineScope) {
                     connectJob?.cancel()
                     stopScan()
                     host = device
-                    hostAddress = device.address
-                    hostName = name
-                    prefs.edit().putString(KEY_ADDRESS, device.address).putString(KEY_NAME, name).apply()
-                    pairing = false
-                    message = null
-                    state = MouseState.CONNECTED
+                    connectedAt = SystemClock.elapsedRealtime()
+                    state = MouseState.CONNECTING
+                    // Certaines télés ouvrent puis coupent aussitôt : la souris n'est annoncée que si la liaison tient.
+                    confirmJob?.cancel()
+                    confirmJob = scope.launch {
+                        delay(HOLD_MS)
+                        if (mine == session && host == device) onHeld(device, name)
+                    }
                 }
                 BluetoothProfile.STATE_DISCONNECTED -> {
-                    note("déconnecté de $name")
+                    val held = if (connectedAt > 0L) SystemClock.elapsedRealtime() - connectedAt else -1L
+                    note("déconnecté de $name" + if (held >= 0) " après $held ms" else "")
                     if (host != null && host != device) return
                     host = null
+                    connectedAt = 0L
+                    confirmJob?.cancel()
+                    if (held in 0 until HOLD_MS) {
+                        onCut()
+                        return
+                    }
                     // Pendant les essais de connexion, c'est connectJob qui conclut.
                     if (connectJob?.isActive != true && hid != null) {
                         state = MouseState.READY
-                        if (!pairing && hostAddress == device.address) message = "Souris déconnectée de la télé."
+                        if (!pairing && device.address in confirmed) message = "Souris déconnectée de la télé."
                     }
                 }
             }
@@ -326,32 +351,68 @@ class BtMouse(private val app: Application, private val scope: CoroutineScope) {
         // Certaines télés demandent l'état de la souris avant de l'accepter : au repos.
         override fun onGetReport(device: BluetoothDevice, type: Byte, id: Byte, bufferSize: Int) {
             if (mine != session) return
+            note("la télé demande l'état (type $type, rapport $id)")
             safe { hid?.replyReport(device, type, id, ByteArray(4)) }
         }
+
+        override fun onSetReport(device: BluetoothDevice, type: Byte, id: Byte, data: ByteArray) {
+            if (mine != session) return
+            note("la télé envoie un réglage (type $type, rapport $id)")
+            safe { hid?.reportError(device, BluetoothHidDevice.ERROR_RSP_SUCCESS) }
+        }
+
+        override fun onSetProtocol(device: BluetoothDevice, protocol: Byte) {
+            if (mine == session) note("la télé choisit le protocole $protocol")
+        }
+
+        override fun onVirtualCableUnplug(device: BluetoothDevice?) {
+            if (mine == session) note("la télé a retiré la souris")
+        }
+    }
+
+    /** La liaison tient : cette télé est mémorisée et sera rappelée automatiquement. */
+    private fun onHeld(device: BluetoothDevice, name: String) {
+        note("liaison stable")
+        waitJob?.cancel()
+        hostAddress = device.address
+        hostName = name
+        confirmed = confirmed + device.address
+        prefs.edit().putString(KEY_ADDRESS, device.address).putString(KEY_NAME, name)
+            .putStringSet(KEY_CONFIRMED, confirmed).apply()
+        pairing = false
+        refused = false
+        message = null
+        state = MouseState.CONNECTED
+    }
+
+    /** Liaison coupée aussitôt ouverte. Pendant l'attente, la télé peut encore ouvrir la sienne. */
+    private fun onCut() {
+        state = MouseState.READY
+        if (waitJob?.isActive == true) return
+        refused = true
+        message = null
     }
 
     fun reconnect() {
         if (state != MouseState.READY) return
         message = null
+        refused = false
         onRegistered()
     }
 
-    private fun connect(device: BluetoothDevice) {
+    private fun connect(device: BluetoothDevice, attempts: Int = 3) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
         connectJob?.cancel()
         state = MouseState.CONNECTING
         connectJob = scope.launch {
-            repeat(3) { attempt ->
+            repeat(attempts) { attempt ->
                 val asked = safe { hid?.connect(device) } == true
                 note("demande de connexion ${attempt + 1} : ${if (asked) "envoyée" else "refusée"}")
                 delay(6_000) // annulé par onConnectionStateChanged dès que la télé répond
             }
             state = MouseState.READY
-            message = if (pairing) {
-                "La télé n'a pas accepté la souris. Supprime l'association dans les réglages Bluetooth du téléphone et de la télé, puis réessaie."
-            } else {
-                "La télé n'a pas accepté la souris. Vérifie qu'elle est allumée, puis réessaie."
-            }
+            if (pairing) refused = true
+            else message = "La télé n'a pas répondu. Vérifie qu'elle est allumée, puis réessaie."
         }
     }
 
@@ -364,6 +425,7 @@ class BtMouse(private val app: Application, private val scope: CoroutineScope) {
         pairOnly = null
         bondTarget = null
         direct = false
+        refused = false
         pairing = true
         found.clear()
     }
@@ -374,6 +436,7 @@ class BtMouse(private val app: Application, private val scope: CoroutineScope) {
         found.clear()
         pairing = true
         direct = true
+        refused = false
         pairWith(MouseHost(address, name, false))
     }
 
@@ -386,8 +449,11 @@ class BtMouse(private val app: Application, private val scope: CoroutineScope) {
         pairing = false
         bondTarget = null
         pairOnly = null
+        rebond = null
+        refused = false
         message = null
         connectJob?.cancel()
+        waitJob?.cancel()
         if (state == MouseState.CONNECTING) state = MouseState.READY
         stopScan()
     }
@@ -415,14 +481,28 @@ class BtMouse(private val app: Application, private val scope: CoroutineScope) {
         val a = adapter ?: return
         stopScan()
         message = null
+        refused = false
+        connectJob?.cancel()
+        waitJob?.cancel()
+        if (state == MouseState.CONNECTING) state = MouseState.READY
+        pairOnly = choice.address
         val device = runCatching { a.getRemoteDevice(choice.address) }.getOrNull() ?: return
         if (safe { device.bondState } == BluetoothDevice.BOND_BONDED) {
-            note("${choice.name} (…${choice.suffix}) déjà associé : connexion directe")
-            connectWhenReady(device, 0)
+            // La télé ne découvre la souris qu'au moment de l'association : on la refait, souris active.
+            rebond = choice.address
+            val removed = forget(device)
+            note("${choice.name} (…${choice.suffix}) déjà associé : ancienne association ${if (removed) "supprimée" else "impossible à supprimer"}")
+            if (!removed) {
+                rebond = null
+                message = "Supprime d'abord « ${choice.name} » dans les réglages Bluetooth du téléphone, puis réessaie."
+            }
             return
         }
+        bond(device, choice)
+    }
+
+    private fun bond(device: BluetoothDevice, choice: MouseHost) {
         bondTarget = choice.address
-        pairOnly = choice.address
         val asked = safe { device.createBond() } == true
         note("association avec ${choice.name} (…${choice.suffix}) : ${if (asked) "demandée" else "refusée"}")
         if (!asked) {
@@ -430,6 +510,10 @@ class BtMouse(private val app: Application, private val scope: CoroutineScope) {
             message = "Le téléphone n'a pas pu lancer l'association. Réessaie."
         }
     }
+
+    /** Android n'offre pas de fonction publique pour cela : si l'appel est bloqué, l'utilisateur le fait lui-même. */
+    private fun forget(device: BluetoothDevice): Boolean =
+        runCatching { device.javaClass.getMethod("removeBond").invoke(device) as? Boolean }.getOrNull() == true
 
     private fun addFound(d: BluetoothDevice) {
         val name = safe { d.name }?.takeIf { it.isNotBlank() } ?: return
@@ -484,12 +568,18 @@ class BtMouse(private val app: Application, private val scope: CoroutineScope) {
         if (target != null && target != d.address) return
         when (intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, 0)) {
             BluetoothDevice.BOND_BONDED -> {
-                note("associé à ${nameOf(d)}")
+                note("associé à ${nameOf(d)} (services : ${servicesOf(d)})")
                 bondTarget = null
-                // La télé se connecte souvent d'elle-même ; sinon le téléphone le demande.
-                connectWhenReady(d, 2_000)
+                pairOnly = d.address
+                waitForTv(d)
             }
-            BluetoothDevice.BOND_NONE -> {
+            BluetoothDevice.BOND_NONE -> if (rebond == d.address) {
+                rebond = null
+                scope.launch {
+                    delay(1_000)
+                    if (pairing) bond(d, MouseHost(d.address, nameOf(d), false))
+                }
+            } else {
                 note("association avec ${nameOf(d)} échouée ou annulée")
                 bondTarget = null
                 if (!direct) pairOnly = null
@@ -498,15 +588,29 @@ class BtMouse(private val app: Application, private val scope: CoroutineScope) {
         }
     }
 
-    private fun connectWhenReady(d: BluetoothDevice, wait: Long) {
+    /**
+     * Juste après l'association, c'est à la télé d'ouvrir la liaison : beaucoup d'Android TV refusent une souris
+     * inconnue qui se connecte d'elle-même. Le téléphone n'essaie qu'une fois, si la télé n'a rien fait.
+     */
+    private fun waitForTv(d: BluetoothDevice) {
         connectJob?.cancel()
-        connectJob = scope.launch {
-            delay(wait)
-            // L'enregistrement de la souris peut encore être en cours.
-            repeat(40) { if (state == MouseState.STARTING) delay(250) }
-            if (pairing && state == MouseState.READY) connect(d)
+        waitJob?.cancel()
+        message = "Associé. Patiente : la télé se relie à la souris (jusqu'à ${WAIT_MS / 1000} s)."
+        note("attente de la connexion par la télé")
+        waitJob = scope.launch {
+            delay(WAIT_MS)
+            // Liaison tout juste ouverte par la télé : on la laisse se confirmer.
+            if (host != null) delay(HOLD_MS)
+            message = null
+            if (pairing && state == MouseState.READY) {
+                note("la télé ne s'est pas connectée : essai depuis le téléphone")
+                connect(d, attempts = 1)
+            }
         }
     }
+
+    private fun servicesOf(d: BluetoothDevice): String =
+        safe { d.uuids }?.joinToString(" ") { it.uuid.toString().substring(4, 8) }.orEmpty().ifEmpty { "inconnus" }
 
     @Suppress("DEPRECATION")
     private fun deviceOf(intent: Intent): BluetoothDevice? =
@@ -584,6 +688,9 @@ class BtMouse(private val app: Application, private val scope: CoroutineScope) {
 
     companion object {
         private const val REPORT_ID = 1
+        private const val KEY_CONFIRMED = "bt_mouse_confirmed"
+        private const val HOLD_MS = 2_000L
+        private const val WAIT_MS = 20_000L
         private const val KEY_ADDRESS = "bt_mouse_address"
         private const val KEY_NAME = "bt_mouse_name"
         const val VISIBLE_SECONDS = 300

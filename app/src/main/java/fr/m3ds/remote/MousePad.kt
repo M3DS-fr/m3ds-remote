@@ -83,7 +83,7 @@ internal fun MousePad(vm: RemoteViewModel) {
             }
         }
     } else {
-        Box(frame, contentAlignment = Alignment.Center) { MouseSetup(mouse, vm.deviceName) }
+        Box(frame, contentAlignment = Alignment.Center) { MouseSetup(mouse, if (mouse.target != null) vm.deviceName else mouse.hostName ?: vm.deviceName) }
     }
 }
 
@@ -162,15 +162,16 @@ private fun MouseSetup(mouse: BtMouse, tvName: String) {
             }
             MouseState.OFF, MouseState.STARTING -> Info("Démarrage…")
             MouseState.CONNECTING -> {
-                Info(if (mouse.pairing) "Connexion à la télé…" else "Connexion à ${mouse.hostName}…")
+                Info(if (mouse.pairing) "Connexion à la télé…" else "Connexion à $tvName…")
                 if (mouse.pairing) TextButton(onClick = { mouse.cancelPairing() }) { Text("Annuler") }
             }
             MouseState.READY, MouseState.CONNECTED -> if (mouse.pairing) {
                 PairingSteps(mouse, tvName)
             } else {
                 mouse.message?.let { Info(it) }
+                if (mouse.refused) Info("La télé a coupé la liaison. Touche « Appairer de nouveau ».")
                 if (mouse.hasHost) {
-                    Button(onClick = { mouse.reconnect() }) { Text("Reconnecter ${mouse.hostName}") }
+                    Button(onClick = { mouse.reconnect() }) { Text("Reconnecter $tvName") }
                     TextButton(onClick = { pair(true) }) { Text("Appairer de nouveau") }
                 } else if (mouse.target != null) {
                     Info("Allume « $tvName » (la TV choisie en Wi-Fi), puis accepte la demande sur la télé et sur le téléphone.")
@@ -189,6 +190,19 @@ private fun MouseSetup(mouse: BtMouse, tvName: String) {
 @Composable
 private fun PairingSteps(mouse: BtMouse, tvName: String) {
     val p = LocalPalette.current
+    if (mouse.refused) {
+        Text("La télé refuse la souris", color = p.tx, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Info(
+            "1. Sur le Player : Paramètres › Télécommandes et accessoires › « ${mouse.phoneName()} ».\n" +
+                "2. Si « Connecter » est proposé, choisis-le et garde cet écran ouvert.\n" +
+                "3. Sinon, supprime cet appareil sur le Player, puis touche :"
+        )
+        OutlinedButton(onClick = { if (mouse.target != null) mouse.pairDirect(tvName) else mouse.cancelPairing() }) {
+            Text("Recommencer l'association")
+        }
+        TextButton(onClick = { mouse.cancelPairing() }) { Text("Annuler") }
+        return
+    }
     if (mouse.direct) {
         Info(
             "Accepte la demande sur « $tvName » et sur le téléphone.\n" +
