@@ -20,7 +20,7 @@ android {
         applicationId = "fr.m3ds.remote"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
+        versionCode = 13
         versionName = "0.2.1"
     }
 
@@ -36,6 +36,10 @@ android {
     }
 
     buildTypes {
+        // Version de développement : s'installe à côté de l'appli normale, sous le nom « M3DS Remote essai ».
+        debug {
+            applicationIdSuffix = ".essai"
+        }
         release {
             isMinifyEnabled = false
             if (!keystoreProps.isEmpty()) signingConfig = signingConfigs.getByName("release")

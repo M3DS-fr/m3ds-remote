@@ -26,8 +26,8 @@ import javax.net.ssl.SSLException
 enum class ConnState { DISCONNECTED, CONNECTING, CONNECTED, NEED_PAIRING, ERROR }
 enum class PairingStep { IDLE, STARTING, WAITING_CODE, CHECKING }
 
-/** v0.1.9 : zone de navigation (croix directionnelle ou pavé tactile par balayage). */
-enum class NavStyle { CROIX, PAVE }
+/** v0.1.9 : zone de navigation (croix directionnelle, pavé tactile par balayage ou, en v0.2.1, souris Bluetooth). */
+enum class NavStyle { CROIX, PAVE, SOURIS }
 
 /** v0.1.9 : bandeau d'accès rapide au-dessus de la navigation. */
 enum class QuickBar { TUILES, MULTIMEDIA, AUCUN }
@@ -36,6 +36,9 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app), RemoteClient.Li
 
     private val prefs = app.getSharedPreferences("m3ds_remote", Context.MODE_PRIVATE)
     private val identity = Identity(app)
+
+    /** v0.2.1 : souris Bluetooth, active seulement quand sa zone est affichée. */
+    val mouse = BtMouse(app, viewModelScope)
 
     init {
         // Reprise des versions 0.1.0 / 0.1.1 : l'IP et le nom étaient des valeurs par défaut non enregistrées.
@@ -635,6 +638,7 @@ class RemoteViewModel(app: Application) : AndroidViewModel(app), RemoteClient.Li
         discovery.stop()
         closeClient()
         pairing?.close()
+        mouse.release()
         super.onCleared()
     }
 
